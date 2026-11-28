@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spirit</title>
+<meta name="description" content="Companion for the Spirit toy. Works on your home Wi-Fi with no internet.">
+<meta name="theme-color" content="#F6F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121316" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Spirit">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header id="hdr"></header>
+  <main id="main" tabindex="-1"></main>
+  <div id="bar"></div>
+  <nav id="nav" aria-label="Screens"></nav>
+  <div id="scrim" hidden></div>
+  <div id="sheet" hidden></div>
+  <div id="snack" role="status" aria-live="polite"></div>
+</div>
+<audio id="player" playsinline preload="auto"></audio>
+<noscript>Spirit needs JavaScript turned on.</noscript>
+<!-- The toy server shows this page at "/" but keeps its files under "/static/".
+     If the script is not next to the page, go to where it is. -->
+<script type="module" src="js/app.js" onerror="if(!location.pathname.includes('/static/'))location.replace('static/index.html'+location.search)"></script>
+</body>
+</html>

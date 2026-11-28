@@ -1,0 +1,48 @@
+name: Web app (test and package)
+
+# The Spirit web app (pwa/) is plain HTML, CSS and JavaScript: nothing to compile.
+# It is not hosted anywhere: the toy server serves it on the home Wi-Fi.
+# Every push runs its tests in headless Chrome and saves the ready-to-copy files
+# as the `spirit-web-app` artifact (copy them into AI-Toy-FYP/static/).
+
+on:
+  push:
+    branches: [main]
+    paths: ["pwa/**", ".github/workflows/web-app.yml"]
+  pull_request:
+    paths: ["pwa/**", ".github/workflows/web-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (app with the demo toy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests in headless Chrome
+        working-directory: pwa
+        run: |
+          python3 tools/dev_server.py 8931 &
+          sleep 1
+          mkdir -p reports
+          CHROME=google-chrome tools/run_tests.sh http://localhost:8931/tests/run.html | tee reports/web-app-tests.txt
+          cat reports/web-app-tests.txt >> "$GITHUB_STEP_SUMMARY"
+          grep -q "RESULT .* 0 failed" reports/web-app-tests.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-report-web-app
+          path: pwa/reports/
+      - name: Collect the files a phone needs
+        run: pwa/tools/copy_app.sh _site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spirit-web-app
+          path: _site/

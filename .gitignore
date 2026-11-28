@@ -1,0 +1,32 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+*.iml
+.idea/
+.metadata
+
+# Platform folders are generated in CI by `flutter create .`
+# (Flutter is not installed on the dev machine - see README.md)
+/android/
+/web/
+/ios/
+/linux/
+/macos/
+/windows/
+
+# Mock kit
+__pycache__/
+*.pyc
+.venv/
+mock_kit/kit_state.json
+
+# Web app test files and the downloaded copy of the AI-Toy-FYP repo
+pwa/.test/
+/reference/
+reports/

@@ -1,0 +1,4 @@
+.test/
+__pycache__/
+spirit-settings.json
+.cert/
