@@ -33,11 +33,12 @@ class AccountsTest(unittest.TestCase):
         return self.acc.setup("Parent", "secret12", None, True, "127.0.0.1")
 
     def test_setup_from_a_phone_needs_the_code(self):
-        self.assertRegex(self.acc.setup_code, r"^\d{6}$")
+        self.assertRegex(self.acc.setup_code, r"^[A-Z2-9]{8}$")
         self.problem(403, self.acc.setup, "Parent", "secret12", None, False, "192.168.1.9")
         self.problem(403, self.acc.setup, "Parent", "secret12", "", False, "192.168.1.9")
         self.problem(403, self.acc.setup, "Parent", "secret12", "000000x", False, "192.168.1.9")
-        done = self.acc.setup("Parent", "secret12", self.acc.setup_code, False, "192.168.1.9")
+        code = self.acc.setup_code
+        done = self.acc.setup("Parent", "secret12", f" {code[:4].lower()}-{code[4:]} ", False, "192.168.1.9")  # typed as shown
         self.assertEqual(done["user"], {"name": "Parent", "role": "admin"})
         self.assertEqual(self.acc.setup_code, "")
         self.problem(409, self.acc.setup, "Other", "secret12", "", True, "127.0.0.1")

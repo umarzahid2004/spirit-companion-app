@@ -80,6 +80,9 @@ a pretend toy.
 
 ### On a phone
 
+Creating the very first account from a phone also asks for the setup code
+printed in the window where the toy was started.
+
 1. Start with `start.bat --https` (phones only allow the microphone on https pages).
 2. Open the address it prints, on the same Wi-Fi.
 3. The first time, the phone shows a certificate warning: tap **Advanced**, then **Proceed**.

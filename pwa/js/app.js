@@ -548,7 +548,7 @@ function viewGate() {
   return `<div class="cols one"><div><div class="hero">${mascot('ready', 112)}<h2 id="hero-headline">${setup ? 'Create the admin account' : 'Sign in'}</h2><p id="hero-detail">${setup ? 'The admin adds people and changes the settings' : esc(g.entry.name)}</p></div>
 <div class="gate">${field('gate-name', 'name', 'Name', 'text', 'maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false"')}
 ${field('gate-password', 'password', setup ? 'Password (6 or more characters)' : 'Password', 'password', `maxlength="200" autocomplete="${setup ? 'new-password' : 'current-password'}"`)}
-${setup && !g.local ? field('gate-code', 'code', 'Setup code', 'text', 'inputmode="numeric" maxlength="6" autocomplete="off"') + '<p class="note" style="margin:-4px 0 12px;text-align:left;padding:0 4px">The code is shown in the window where the toy was started.</p>' : ''}
+${setup && !g.local ? field('gate-code', 'code', 'Setup code', 'text', 'maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX"') + '<p class="note" style="margin:-4px 0 12px;text-align:left;padding:0 4px">The code is shown in the window where the toy was started.</p>' : ''}
 ${g.err ? `<div class="ferr" id="gate-error" role="alert">${esc(g.err)}</div>` : ''}
 <button class="btn" id="gate-submit" data-a="gate-submit" ${g.busy ? 'disabled' : ''}>${g.busy ? 'One moment…' : setup ? 'Create account' : 'Sign in'}</button>
 <div style="text-align:center;margin-top:6px"><button class="tbtn m" id="gate-cancel" data-a="gate-cancel">Cancel</button></div></div></div></div>`;

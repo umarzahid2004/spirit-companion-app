@@ -370,7 +370,7 @@ def main():
         say("  Phones need https for the microphone. Start with --https to get it.")
     if accounts.setup_code:
         say("  First time: the app asks you to create the admin account.")
-        say(f"  Doing that from a phone? It asks for this setup code:  {accounts.setup_code}")
+        say(f"  Doing that from a phone? It asks for this setup code:  {accounts.setup_code[:4]}-{accounts.setup_code[4:]}")
     say("  Press Ctrl+C to stop.")
     say()
     if server["open_browser"] and not args.no_browser:

@@ -36,6 +36,7 @@ ROLES = ("admin", "member")
 TRIES, TRY_WINDOW, LOCK_SECONDS = 5, 300, 60
 ALL_TRIES = 50          # wrong passwords from everyone together, per window
 SETUP_TRIES, SETUP_WINDOW = 20, 600   # wrong setup codes from everyone together; then phones wait
+CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"   # no look-alikes such as 0/O or 1/I/L
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 OPEN_API = {"/api/auth", "/api/auth/login", "/api/auth/setup"}
 LOOPBACK = {"127.0.0.1", "::1"}
@@ -97,7 +98,8 @@ class Accounts:
             except (OSError, ValueError):
                 raise SystemExit(f"Stopped: {self.file.name} is damaged. Fix it, or delete it to make the accounts again.")
         if not self.users:
-            self.setup_code = f"{secrets.randbelow(10 ** 6):06d}"
+            # Eight characters: far too many to guess at the allowed rate.
+            self.setup_code = "".join(secrets.choice(CODE_LETTERS) for _ in range(8))
 
     # ---- storage
     def _save(self):
@@ -189,7 +191,8 @@ class Accounts:
                     raise Problem(429, "Too many wrong codes. Wait ten minutes, or create the account on the toy's own computer.")
                 if self._blocked(("setup", ip)):
                     raise Problem(429, "Too many tries. Wait a minute.")
-                if not isinstance(code, str) or not hmac.compare_digest(code.strip().encode(), self.setup_code.encode()):
+                typed = "".join(ch for ch in code.upper() if ch.isalnum()) if isinstance(code, str) else ""
+                if not hmac.compare_digest(typed.encode(), self.setup_code.encode()):
                     self.setup_fails.append(time.time())
                     self._failed(("setup", ip))
                     raise Problem(403, "Wrong setup code. It is shown in the window where the toy was started.")

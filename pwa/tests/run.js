@@ -775,14 +775,14 @@ function toyTests(addon, settings, auth) {
     if (!window.isSecureContext || !new URLSearchParams(location.search).get('hold')) return; // the offline worker needs real time
     const reg = await navigator.serviceWorker.register('../sw.js');
     await until(() => reg.active?.state === 'activated', 'offline worker', 10000).catch((e) => { throw new Error(`${e.message} (installing=${reg.installing?.state} waiting=${reg.waiting?.state} active=${reg.active?.state})`); });
-    const cache = await caches.open('spirit-v4');
+    const cache = await caches.open('spirit-v5');
     const keys = (await cache.keys()).map((r) => new URL(r.url).pathname);
     for (const f of ['index.html', 'app.css', 'js/app.js', 'js/core.js', 'js/kits.js', 'js/icons.js', 'fonts/SpaceGrotesk-Bold.ttf', 'icons/icon-192.png']) {
       ok(keys.some((k) => k.endsWith('/' + f)), 'not saved for offline: ' + f);
     }
     ok(!keys.some((k) => k.includes('openapi') || k.includes('talk')), 'toy answers must not be cached');
     await reg.unregister();
-    await caches.delete('spirit-v4');
+    await caches.delete('spirit-v5');
   });
 }
 
