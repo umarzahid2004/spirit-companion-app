@@ -1,4 +1,19 @@
-# Spirit Companion
+<p align="center">
+  <img src="docs/banner.png" alt="Spirit Companion: the parent's app for an offline AI toy" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/umarzahid2004/spirit-companion-app/actions/workflows/web-app.yml"><img src="https://github.com/umarzahid2004/spirit-companion-app/actions/workflows/web-app.yml/badge.svg" alt="Tests"></a>
+  <img src="https://img.shields.io/badge/installable-PWA-FF8552" alt="Installable web app">
+  <img src="https://img.shields.io/badge/works-offline-166F45" alt="Works offline">
+  <img src="https://img.shields.io/badge/dependencies-none-2A5FC4" alt="No dependencies">
+</p>
+
+<p align="center">
+  <a href="#getting-started">Getting Started</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="pwa/README.md">More detail</a>
+</p>
 
 A web app for parents to set up and talk to **Spirit**, an offline AI toy for
 children. It runs on the toy's own computer over home Wi-Fi. Nothing goes online.
