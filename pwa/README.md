@@ -2,8 +2,7 @@
 
 The parent's companion for the **Spirit** toy, as a web app that installs on a
 phone (a PWA). Plain HTML, CSS and JavaScript: no build step, no libraries, no
-internet calls. It replaces the Flutter app for now (that one is parked in the
-folder above until next year) and keeps the same look and the same five screens.
+internet calls.
 
 It talks to the toy server in the team's
 [AI-Toy-FYP](https://github.com/SohaibBazaz/AI-Toy-FYP) repo.
