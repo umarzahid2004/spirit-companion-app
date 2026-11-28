@@ -35,7 +35,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,29}$")
 ROLES = ("admin", "member")
 TRIES, TRY_WINDOW, LOCK_SECONDS = 5, 300, 60
 ALL_TRIES = 50          # wrong passwords from everyone together, per window
-SETUP_TRIES = 20        # wrong setup codes in total; after that the toy must be restarted
+SETUP_TRIES, SETUP_WINDOW = 20, 600   # wrong setup codes from everyone together; then phones wait
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 OPEN_API = {"/api/auth", "/api/auth/login", "/api/auth/setup"}
 LOOPBACK = {"127.0.0.1", "::1"}
@@ -87,7 +87,7 @@ class Accounts:
         self.users, self.sessions = [], []
         self.fails = {}
         self.recent = []
-        self.setup_fails = 0
+        self.setup_fails = []
         self.setup_code = ""
         if self.file.exists():
             try:
@@ -184,12 +184,13 @@ class Accounts:
             if self.users:
                 raise Problem(409, "The admin account already exists. Sign in.")
             if not local:
-                if self.setup_fails >= SETUP_TRIES:
-                    raise Problem(429, "Too many wrong codes. Create the account on the toy's own computer, or restart the toy.")
+                self.setup_fails = [t for t in self.setup_fails if time.time() - t < SETUP_WINDOW]
+                if len(self.setup_fails) >= SETUP_TRIES:
+                    raise Problem(429, "Too many wrong codes. Wait ten minutes, or create the account on the toy's own computer.")
                 if self._blocked(("setup", ip)):
                     raise Problem(429, "Too many tries. Wait a minute.")
                 if not isinstance(code, str) or not hmac.compare_digest(code.strip().encode(), self.setup_code.encode()):
-                    self.setup_fails += 1
+                    self.setup_fails.append(time.time())
                     self._failed(("setup", ip))
                     raise Problem(403, "Wrong setup code. It is shown in the window where the toy was started.")
             user = {"name": self._good_name(name), "role": "admin", "password": hash_password(self._good_password(password))}
@@ -197,12 +198,13 @@ class Accounts:
             self.setup_code = ""
             return self._open_session(user)
 
-    def login(self, name, password, ip):
+    def login(self, name, password, ip, local=False):
         if not isinstance(name, str) or not isinstance(password, str) or len(password) > MAX_PASSWORD:
             raise Problem(401, "Wrong name or password.")
         keys = (("ip", ip), ("name", name.strip().lower()[:30]))
         with self.lock:
-            if self._flooded() or any(self._blocked(k) for k in keys):
+            # The toy's own computer is never shut out by other people's wrong guesses.
+            if (not local and self._flooded()) or any(self._blocked(k) for k in (keys[1:] if local else keys)):
                 raise Problem(429, "Too many tries. Wait a minute.")
             user = self._find(name)
         # The slow check runs outside the lock, and also for unknown names, so
@@ -331,7 +333,7 @@ def install(app, file):
     async def login(request: Request):
         try:
             data = await body_of(request)
-            return accounts.login(data.get("name"), data.get("password"), ip_of(request))
+            return accounts.login(data.get("name"), data.get("password"), ip_of(request), is_local(request))
         except Problem as problem:
             return answer(problem)
 

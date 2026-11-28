@@ -51,7 +51,13 @@ class AccountsTest(unittest.TestCase):
     def test_wrong_codes_from_many_addresses_end_phone_setup(self):
         for i in range(auth.SETUP_TRIES):
             self.problem(403, self.acc.setup, "Parent", "secret12", "111111", False, f"10.0.0.{i}")
-        self.problem(429, self.acc.setup, "Parent", "secret12", self.acc.setup_code, False, "10.0.9.9")
+        code = self.acc.setup_code
+        self.problem(429, self.acc.setup, "Parent", "secret12", code, False, "10.0.9.9")
+        self.acc.setup_fails = [t - auth.SETUP_WINDOW - 1 for t in self.acc.setup_fails]
+        spare = auth.Accounts(self.file)  # same rules, to show phones can try again after the wait
+        spare.setup_fails = list(self.acc.setup_fails)
+        self.assertIn("token", spare.setup("Phone", "secret12", spare.setup_code, False, "10.0.9.9"))
+        self.acc.setup_fails = [time.time()] * auth.SETUP_TRIES
         self.assertIn("token", self.acc.setup("Parent", "secret12", None, True, "127.0.0.1"), "the toy computer still can")
 
     def test_wrong_passwords_from_many_addresses_slow_everyone(self):
@@ -59,6 +65,7 @@ class AccountsTest(unittest.TestCase):
         for i in range(auth.ALL_TRIES):
             self.problem(401, self.acc.login, f"guess{i}", "wrong", f"10.0.{i}.1")
         self.problem(429, self.acc.login, "Parent", "secret12", "9.9.9.9")
+        self.assertIn("token", self.acc.login("Parent", "secret12", "127.0.0.1", True), "the toy computer is not shut out")
         self.acc.recent = [t - auth.LOCK_SECONDS - 1 for t in self.acc.recent]
         self.assertIn("token", self.acc.login("Parent", "secret12", "9.9.9.9"))
 
