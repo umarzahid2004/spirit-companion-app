@@ -34,6 +34,9 @@ MAX_USERS = 30
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,29}$")
 ROLES = ("admin", "member")
 TRIES, TRY_WINDOW, LOCK_SECONDS = 5, 300, 60
+ALL_TRIES = 50          # wrong passwords from everyone together, per window
+SETUP_TRIES = 20        # wrong setup codes in total; after that the toy must be restarted
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 OPEN_API = {"/api/auth", "/api/auth/login", "/api/auth/setup"}
 LOOPBACK = {"127.0.0.1", "::1"}
 
@@ -83,6 +86,8 @@ class Accounts:
         self.lock = threading.RLock()
         self.users, self.sessions = [], []
         self.fails = {}
+        self.recent = []
+        self.setup_fails = 0
         self.setup_code = ""
         if self.file.exists():
             try:
@@ -120,10 +125,19 @@ class Accounts:
         return len(times) >= TRIES and now - times[-1] < LOCK_SECONDS
 
     def _failed(self, *keys):
+        now = time.time()
         if len(self.fails) > 5000:
-            self.fails.clear()
+            # Forget only what has run out; nothing that is still locked is unlocked.
+            self.fails = {k: v for k, v in self.fails.items() if v and now - v[-1] < TRY_WINDOW}
         for key in keys:
-            self.fails.setdefault(key, []).append(time.time())
+            self.fails.setdefault(key, []).append(now)
+        self.recent = [t for t in self.recent if now - t < TRY_WINDOW] + [now]
+
+    def _flooded(self):
+        """Many wrong passwords from many addresses at once: everyone waits."""
+        now = time.time()
+        self.recent = [t for t in self.recent if now - t < TRY_WINDOW]
+        return len(self.recent) >= ALL_TRIES and now - self.recent[-1] < LOCK_SECONDS
 
     # ---- sessions
     def _open_session(self, user):
@@ -170,9 +184,12 @@ class Accounts:
             if self.users:
                 raise Problem(409, "The admin account already exists. Sign in.")
             if not local:
+                if self.setup_fails >= SETUP_TRIES:
+                    raise Problem(429, "Too many wrong codes. Create the account on the toy's own computer, or restart the toy.")
                 if self._blocked(("setup", ip)):
                     raise Problem(429, "Too many tries. Wait a minute.")
                 if not isinstance(code, str) or not hmac.compare_digest(code.strip().encode(), self.setup_code.encode()):
+                    self.setup_fails += 1
                     self._failed(("setup", ip))
                     raise Problem(403, "Wrong setup code. It is shown in the window where the toy was started.")
             user = {"name": self._good_name(name), "role": "admin", "password": hash_password(self._good_password(password))}
@@ -185,7 +202,7 @@ class Accounts:
             raise Problem(401, "Wrong name or password.")
         keys = (("ip", ip), ("name", name.strip().lower()[:30]))
         with self.lock:
-            if any(self._blocked(k) for k in keys):
+            if self._flooded() or any(self._blocked(k) for k in keys):
                 raise Problem(429, "Too many tries. Wait a minute.")
             user = self._find(name)
         # The slow check runs outside the lock, and also for unknown names, so
@@ -247,6 +264,26 @@ def install(app, file):
     def ip_of(request):
         return request.client.host if request.client else ""
 
+    def host_name(value):
+        value = (value or "").strip().lower()
+        if "://" in value:
+            value = value.split("://", 1)[1]
+        value = value.split("/", 1)[0]
+        if value.startswith("["):
+            return value[1:].split("]", 1)[0]
+        return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+    def is_local(request):
+        """True only for a browser on the toy's own computer, looking at localhost.
+
+        The address alone is not enough: a web page elsewhere can point its own
+        name at 127.0.0.1, so the page's name must be localhost as well.
+        """
+        if ip_of(request) not in LOOPBACK or host_name(request.headers.get("host")) not in LOCAL_HOSTS:
+            return False
+        origin = request.headers.get("origin")
+        return not origin or host_name(origin) in LOCAL_HOSTS
+
     async def body_of(request):
         # Only real JSON requests are read, so another website cannot post a form here.
         if not request.headers.get("content-type", "").lower().startswith("application/json"):
@@ -280,13 +317,13 @@ def install(app, file):
     @app.get("/api/auth")
     def who(request: Request):
         user = accounts.user_for(token_of(request))
-        return {"setup": not accounts.users, "local": ip_of(request) in LOOPBACK, "user": accounts.public(user) if user else None}
+        return {"setup": not accounts.users, "local": is_local(request), "user": accounts.public(user) if user else None}
 
     @app.post("/api/auth/setup")
     async def setup(request: Request):
         try:
             data = await body_of(request)
-            return accounts.setup(data.get("name"), data.get("password"), data.get("code"), ip_of(request) in LOOPBACK, ip_of(request))
+            return accounts.setup(data.get("name"), data.get("password"), data.get("code"), is_local(request), ip_of(request))
         except Problem as problem:
             return answer(problem)
 

@@ -48,6 +48,32 @@ class AccountsTest(unittest.TestCase):
         self.problem(429, self.acc.setup, "Parent", "secret12", self.acc.setup_code, False, "192.168.1.9")
         self.assertEqual(self.acc.users, [])
 
+    def test_wrong_codes_from_many_addresses_end_phone_setup(self):
+        for i in range(auth.SETUP_TRIES):
+            self.problem(403, self.acc.setup, "Parent", "secret12", "111111", False, f"10.0.0.{i}")
+        self.problem(429, self.acc.setup, "Parent", "secret12", self.acc.setup_code, False, "10.0.9.9")
+        self.assertIn("token", self.acc.setup("Parent", "secret12", None, True, "127.0.0.1"), "the toy computer still can")
+
+    def test_wrong_passwords_from_many_addresses_slow_everyone(self):
+        self.admin()
+        for i in range(auth.ALL_TRIES):
+            self.problem(401, self.acc.login, f"guess{i}", "wrong", f"10.0.{i}.1")
+        self.problem(429, self.acc.login, "Parent", "secret12", "9.9.9.9")
+        self.acc.recent = [t - auth.LOCK_SECONDS - 1 for t in self.acc.recent]
+        self.assertIn("token", self.acc.login("Parent", "secret12", "9.9.9.9"))
+
+    def test_locks_survive_a_flood_of_other_names(self):
+        self.admin()
+        for _ in range(auth.TRIES):
+            self.problem(401, self.acc.login, "Parent", "wrong", "2.2.2.2")
+        self.acc.recent = []
+        for i in range(5100):
+            self.acc.fails[("name", f"n{i}")] = [time.time() - auth.TRY_WINDOW - 5]
+        self.problem(401, self.acc.login, "other", "wrong", "4.4.4.4")
+        self.assertLess(len(self.acc.fails), 100, "old entries are dropped")
+        self.acc.recent = []
+        self.problem(429, self.acc.login, "Parent", "secret12", "5.5.5.5")
+
     def test_names_and_passwords_are_checked(self):
         for name in ["", " ", "<b>", "a" * 31, "../x", None, 5]:
             self.problem(400, self.acc.setup, name, "secret12", None, True, "")

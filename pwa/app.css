@@ -160,7 +160,7 @@ textarea.field.err{border-color:var(--bad)}
 .gate{margin-top:20px}
 .two{display:flex;gap:10px;margin-top:14px}
 .two>*{flex:1;min-width:0}
-.brand,.navset{display:none!important}
+.brand,.navset,.navacct{display:none!important}
 section{display:block}
 
 /* ---- wide screens: a website layout with a side menu ---- */
@@ -174,6 +174,10 @@ section{display:block}
   #nav [aria-current=page]{background:color-mix(in srgb,var(--accent) 13%,transparent)}
   .brand{display:flex!important;align-items:center;gap:12px;font-size:20px;font-weight:700;padding:0 10px 22px;overflow-wrap:anywhere}
   .navset{display:flex!important;margin-top:auto}
+  .navacct{display:flex!important;align-items:center;gap:12px;margin-top:auto;padding:14px 10px 10px;border-top:1px solid var(--border)}
+  .navacct .t{font-size:15px}.navacct .s{font-size:13px}
+  .navacct~.navset{margin-top:0}
+  #header-sign-out{display:none}
   #hdr{grid-area:hdr;padding:36px var(--pad) 14px;min-height:92px}
   #hdr h1{font-size:34px}
   #open-settings{display:none}

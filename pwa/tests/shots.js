@@ -101,6 +101,7 @@ const SHOTS = {
   // --- the real toy server (needs the page to be served by it)
   'toy-home': () => load(),
   // --- accounts (a toy started with spirit.py; take them in this order, starting with no accounts)
+  'auth-home': async () => { await enterAs('Parent', 'secret12'); },
   'auth-setup': async () => { await load(); await until(() => el('gate-submit')); },
   'auth-settings-admin': async () => {
     await enterAs('Parent', 'secret12');

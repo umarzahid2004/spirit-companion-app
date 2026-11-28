@@ -104,6 +104,7 @@ const tabs = () => TABS.filter((t) => t[0] !== 'rules' || cfg.showRules);
 
 const connected = () => S.phase === 'on' || S.phase === 're';
 // Toys started with spirit.py have accounts; only admins change shared things.
+const signedIn = () => (connected() && S.kit.caps.auth ? S.kit.user : null);
 const isAdmin = () => !S.kit?.caps.auth || S.kit.user?.role === 'admin';
 const setToken = (id, token) => {
   const all = store.get('tokens', {});
@@ -527,13 +528,17 @@ function viewHeader() {
   const status = st
     ? `<button class="pill" id="link-status" style="--c:var(--${st[1]})" data-a="tab" data-tab="home" aria-label="${st[0]}. Opens Home.">${icon(st[2], 16, st[2] === 'sync' ? 'class="ic spin"' : '')}${st[0]}</button>`
     : '';
-  return `<h1 id="screen-title">${S.tab === 'home' ? esc(cfg.toyName) : tab[2]}</h1>${status}${gear}`;
+  const who = signedIn();
+  const out = who && S.tab === 'home' ? `<button class="pill" id="header-sign-out" style="--c:var(--ink)" data-a="sign-out" aria-label="Sign out ${esc(who.name)}">${icon('out', 16)}Sign out</button>` : '';
+  return `<h1 id="screen-title">${S.tab === 'home' ? esc(cfg.toyName) : tab[2]}</h1>${status}${out}${gear}`;
 }
 
 function viewNav() {
   const brand = `<div class="brand">${mascot(mood(), 36)}<span>${esc(cfg.toyName)}</span></div>`;
   const settings = `<button class="navset" data-a="tab" data-tab="settings" id="nav-settings" ${S.tab === 'settings' ? 'aria-current="page"' : ''}><span class="nic">${icon('gear', 24)}</span><span>Settings</span></button>`;
-  return brand + tabs().map((t) => `<button data-a="tab" data-tab="${t[0]}" id="tab-${t[0]}" ${t[0] === S.tab ? 'aria-current="page"' : ''}><span class="nic">${icon(t[3], 24)}</span><span>${t[1]}</span></button>`).join('') + settings;
+  const who = signedIn();
+  const account = who ? `<div class="navacct"><span class="fic">${icon('face', 22)}</span><div class="sp"><div class="t cut" id="nav-account">${esc(who.name)}</div><div class="s">${who.role === 'admin' ? 'Admin' : 'Member'}</div></div></div><button class="navset" data-a="sign-out" id="nav-sign-out"><span class="nic">${icon('out', 24)}</span><span>Sign out</span></button>` : '';
+  return brand + tabs().map((t) => `<button data-a="tab" data-tab="${t[0]}" id="tab-${t[0]}" ${t[0] === S.tab ? 'aria-current="page"' : ''}><span class="nic">${icon(t[3], 24)}</span><span>${t[1]}</span></button>`).join('') + account + settings;
 }
 
 function viewGate() {
