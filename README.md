@@ -15,7 +15,8 @@ project already working on the same computer (its packages and model files).
 2. Start it:
    - **Windows:** double-click `start.bat`
    - **Mac / Linux:** `./start.sh`
-3. The browser opens the app, already connected to the toy.
+3. The browser opens the app. The first time, it asks you to create the
+   **admin account** (a name and a password). After that you sign in.
 
 That is all. It finds `AI-Toy-FYP` by itself, uses that project's Python, and
 does not change any of its files. If it cannot find the folder it asks for the
@@ -26,10 +27,31 @@ open the address it prints. Phones only allow the microphone on https pages.
 The phone shows a certificate warning the first time: tap **Advanced**, then
 **Proceed**. If https cannot start, run `pip install cryptography` once.
 
+## Accounts
+
+Everyone signs in with a name and a password. Nothing on the toy answers
+without a sign-in.
+
+| Who | Can do |
+|---|---|
+| **Admin** | Everything: add and remove people, change settings and the toy brain, clear the toy's memory |
+| **Member** | Talk and type to the toy, pick a personality, look at Rules and Activity, change their own password |
+
+- **Add people:** gear, **People**, **Add a person**.
+- **First account made from a phone:** it also asks for the 6-digit setup code
+  printed in the window where the toy was started.
+- **Forgot the admin password:** run `start.bat --reset-users` (or
+  `./start.sh --reset-users`). It deletes every account and asks for a new admin.
+- Accounts are kept in `pwa/spirit-users.json` on the toy's computer. Passwords
+  are stored only as salted hashes. Use `--https` so passwords are not sent in
+  the clear over Wi-Fi.
+- The toy project's own old page (`/static/index.html`) has no sign-in, so it
+  cannot talk to the toy while it is started this way.
+
 ## Change things without touching code
 
-Tap the gear on the Home screen. Changes are saved on the toy's computer, so
-every phone gets them.
+Tap the gear on the Home screen (admins only). Changes are saved on the toy's
+computer, so every phone gets them.
 
 | Setting | What it does |
 |---|---|
@@ -42,7 +64,8 @@ every phone gets them.
 
 Start-up choices (port, https, where the toy project is) are kept in
 `pwa/spirit-settings.json`, written on the first run. Options:
-`--port 9000`, `--https`, `--repo <path>`, `--no-addon`, `--no-browser`.
+`--port 9000`, `--https`, `--repo <path>`, `--no-addon`, `--no-browser`,
+`--reset-users`.
 
 More detail, tests and the requirement table: [`pwa/README.md`](pwa/README.md).
 

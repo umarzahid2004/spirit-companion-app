@@ -26,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Account rules
+        run: python3 pwa/tests/test_auth.py
       - name: Run tests in headless Chrome
         working-directory: pwa
         run: |

@@ -92,6 +92,8 @@ const S = {
   install: null,
   stick: false,
   edit: null,
+  gate: null, // sign-in or first-account form for a toy that has accounts
+  people: null,
 };
 S.draft = { ...S.applied };
 const editFromCfg = () => {
@@ -101,6 +103,14 @@ editFromCfg();
 const tabs = () => TABS.filter((t) => t[0] !== 'rules' || cfg.showRules);
 
 const connected = () => S.phase === 'on' || S.phase === 're';
+// Toys started with spirit.py have accounts; only admins change shared things.
+const isAdmin = () => !S.kit?.caps.auth || S.kit.user?.role === 'admin';
+const setToken = (id, token) => {
+  const all = store.get('tokens', {});
+  if (token) all[id] = token;
+  else delete all[id];
+  store.set('tokens', all);
+};
 const micOk = () => !!S.kit && !hooks.blockMic && (S.kit.demo || !!hooks.fakeSamples || (window.isSecureContext && !!navigator.mediaDevices?.getUserMedia));
 const draftText = () => {
   const p = presets().find((x) => x.id === S.draft.presetId);
@@ -138,7 +148,7 @@ function saveCfg(change) {
   store.set('settings', cfg);
   applyLook();
   const kit = S.kit;
-  if (kit?.caps.settings) {
+  if (kit?.caps.settings && isAdmin()) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       kit.saveSettings(cfg).catch(() => snack('Could not save on the toy.', true));
@@ -178,7 +188,15 @@ async function connect(entry) {
   render();
   const kit = entry.demo
     ? new DemoKit({ onEvent: onKitEvent, speed: query.get('fast') ? 0.02 : 1 })
-    : new HttpKit({ base: entry.base, name: entry.name, id: entry.id });
+    : new HttpKit({
+      base: entry.base, name: entry.name, id: entry.id, token: store.get('tokens', {})[entry.id] || '',
+      onSignedOut: () => setTimeout(() => {
+        if (S.kit !== kit) return;
+        setToken(entry.id, '');
+        snack('Please sign in again.', true);
+        connect(entry);
+      }),
+    });
   try {
     await kit.connect();
   } catch (e) {
@@ -193,6 +211,35 @@ async function connect(entry) {
     kit.disconnect();
     return false;
   }
+  if (kit.caps.auth) {
+    let state = null;
+    try {
+      state = await kit.authState();
+    } catch { /* handled below */ }
+    if (seq !== S.seq) return false;
+    if (!state) {
+      S.phase = 'off';
+      S.target = null;
+      snack('Could not connect.', true);
+      return false;
+    }
+    if (!state.user) {
+      // The toy is there; it wants to know who this is first.
+      S.phase = 'off';
+      S.target = null;
+      S.gate = { kit, entry, mode: state.setup ? 'setup' : 'login', local: !!state.local, name: '', password: '', code: '', err: null, busy: false };
+      S.tab = 'home';
+      render();
+      return true;
+    }
+  }
+  enter(kit, entry);
+  return true;
+}
+
+function enter(kit, entry) {
+  S.gate = null;
+  S.people = null;
   S.kit = kit;
   S.phase = 'on';
   S.target = null;
@@ -205,7 +252,18 @@ async function connect(entry) {
   render();
   refreshMemory();
   loadToySettings();
-  return true;
+  loadPeople();
+}
+
+async function loadPeople() {
+  const kit = S.kit;
+  if (!kit?.caps.auth || kit.user?.role !== 'admin') return;
+  try {
+    const list = await kit.users();
+    if (S.kit !== kit) return;
+    S.people = list;
+    render();
+  } catch { /* the list just stays as it was */ }
 }
 
 function disconnect(byUser) {
@@ -215,6 +273,8 @@ function disconnect(byUser) {
   const wasDemo = S.kit?.demo;
   S.kit?.disconnect();
   S.kit = null;
+  S.gate = null;
+  S.people = null;
   S.phase = 'off';
   S.target = null;
   S.talk = 'idle';
@@ -476,7 +536,21 @@ function viewNav() {
   return brand + tabs().map((t) => `<button data-a="tab" data-tab="${t[0]}" id="tab-${t[0]}" ${t[0] === S.tab ? 'aria-current="page"' : ''}><span class="nic">${icon(t[3], 24)}</span><span>${t[1]}</span></button>`).join('') + settings;
 }
 
+function viewGate() {
+  const g = S.gate;
+  const setup = g.mode === 'setup';
+  const field = (id, key, label, type, extra) => `<label class="fld on"><span>${label}</span><input id="${id}" data-in="gate:${key}" type="${type}" ${extra}></label>`;
+  return `<div class="cols one"><div><div class="hero">${mascot('ready', 112)}<h2 id="hero-headline">${setup ? 'Create the admin account' : 'Sign in'}</h2><p id="hero-detail">${setup ? 'The admin adds people and changes the settings' : esc(g.entry.name)}</p></div>
+<div class="gate">${field('gate-name', 'name', 'Name', 'text', 'maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false"')}
+${field('gate-password', 'password', setup ? 'Password (6 or more characters)' : 'Password', 'password', `maxlength="200" autocomplete="${setup ? 'new-password' : 'current-password'}"`)}
+${setup && !g.local ? field('gate-code', 'code', 'Setup code', 'text', 'inputmode="numeric" maxlength="6" autocomplete="off"') + '<p class="note" style="margin:-4px 0 12px;text-align:left;padding:0 4px">The code is shown in the window where the toy was started.</p>' : ''}
+${g.err ? `<div class="ferr" id="gate-error" role="alert">${esc(g.err)}</div>` : ''}
+<button class="btn" id="gate-submit" data-a="gate-submit" ${g.busy ? 'disabled' : ''}>${g.busy ? 'One moment…' : setup ? 'Create account' : 'Sign in'}</button>
+<div style="text-align:center;margin-top:6px"><button class="tbtn m" id="gate-cancel" data-a="gate-cancel">Cancel</button></div></div></div></div>`;
+}
+
 function viewHome() {
+  if (S.gate) return viewGate();
   const entries = [...(S.local ? [S.local] : []), ...S.toys, DEMO];
   const firstRun = !S.local && !S.toys.length && S.phase === 'off';
   let headline;
@@ -530,7 +604,7 @@ function viewHome() {
   const facts = S.memory ? FACTS.filter((f) => S.memory[f[0]]) : [];
   if (connected() && facts.length) {
     side += caption('Remembers') + `<div class="grp" id="memory">${facts.map((f) => `<div class="r" style="padding-right:16px"><div class="sp s">${f[1]}</div><div class="t">${esc(S.memory[f[0]])}</div></div>`).join('')}</div>`;
-    side += `<button class="tonal" style="margin-top:14px;--c:var(--bad)" data-a="open-forget" id="forget">${icon('trash')}Forget</button>`;
+    if (isAdmin()) side += `<button class="tonal" style="margin-top:14px;--c:var(--bad)" data-a="open-forget" id="forget">${icon('trash')}Forget</button>`;
   }
   return `<div class="cols ${side ? '' : 'one'}"><div>${out}</div>${side ? `<div>${side}</div>` : ''}</div>`;
 }
@@ -646,23 +720,38 @@ function viewSettings() {
   const row = (label, body) => `<div class="setrow"><div class="lab">${label}</div>${body}</div>`;
   const toggle = (key, label) => `<div class="r"><div class="sp t">${label}</div><button class="switch" id="set-${key}" role="switch" aria-checked="${cfg[key]}" aria-label="${label}" data-a="set-toggle" data-k="${key}"><i></i></button></div>`;
   const dark = document.documentElement.dataset.theme === 'dark';
-  let out = '<div class="setgrid"><section>' + caption('Look') + `<div class="grp">${row('Theme', chips([['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], themeChoice, 'set-theme'))}${row('Colour', chips(Object.entries(ACCENTS).map(([k, a]) => [k, a.name, a[dark ? 'dark' : 'light'][0]]), cfg.accent, 'set-accent'))}</div>`;
-  out += '</section><section>' + caption('Toy') + `<label class="fld on"><span>Name</span><input id="set-toyName" data-in="cfg:toyName" maxlength="30" autocomplete="off" placeholder="${DEFAULT_SETTINGS.toyName}"></label>`;
-  out += '</section><section>' + caption('Talking') + `<div class="grp">${toggle('playAnswers', 'Play answers aloud')}${row('Longest recording', chips(RECORD_SECONDS.map((s) => [s, `${s} s`]), cfg.maxSeconds, 'set-seconds'))}</div>`;
-  out += '</section><section>' + caption('Screens') + `<div class="grp">${toggle('showRules', 'Show Rules')}</div>`;
-  out += '</section><section>' + caption('Your personalities');
-  if (cfg.presets.length) {
-    out += `<div class="grp" id="custom-presets" style="margin-bottom:14px">${cfg.presets.map((p) => `<div class="r"><div class="sp"><div class="t">${esc(p.name)}</div><div class="s clamp">${esc(p.text)}</div></div><button class="ib" data-a="remove-preset" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">${icon('trash', 22)}</button></div>`).join('')}</div>`;
+  const user = connected() && S.kit.caps.auth ? S.kit.user : null;
+  const locked = !!user && user.role !== 'admin';
+  const theme = row('Theme', chips([['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], themeChoice, 'set-theme'));
+  const colour = row('Colour', chips(Object.entries(ACCENTS).map(([k, a]) => [k, a.name, a[dark ? 'dark' : 'light'][0]]), cfg.accent, 'set-accent'));
+  let out = '<div class="setgrid"><section>' + caption('Look') + `<div class="grp">${theme}${locked ? '' : colour}</div>`;
+  if (user) {
+    out += '</section><section>' + caption('Account') + `<div class="grp"><div class="r" style="padding-right:16px"><div class="sp"><div class="t" id="account-name">${esc(user.name)}</div><div class="s" id="account-role">${user.role === 'admin' ? 'Admin' : 'Member'}</div></div></div></div>
+<div class="two"><button class="tonal" id="change-password" data-a="open-password">Change password</button><button class="tonal" style="--c:var(--ink)" id="sign-out" data-a="sign-out">Sign out</button></div>`;
+    if (locked) out += `<p class="note" id="locked-note" style="text-align:left;padding:0 4px">Only an admin can change the toy's settings.</p>`;
   }
-  out += `<button class="tonal" id="add-personality" data-a="open-add-preset" ${cfg.presets.length >= MAX_CUSTOM_PRESETS ? 'disabled' : ''}>${icon('add')}Add a personality</button>`;
-  if (connected() && S.kit.caps.settings) {
-    out += '</section><section>' + caption('Toy brain') + `<label class="fld on"><span>Companion prompt</span><textarea id="brain-companion" data-in="cfg:companion" maxlength="${MAX_BRAIN_TEXT}" rows="3" placeholder="Built-in"></textarea></label>
-<label class="fld on"><span>Storyteller prompt</span><textarea id="brain-story" data-in="cfg:story" maxlength="${MAX_BRAIN_TEXT}" rows="3" placeholder="Built-in"></textarea></label>
-<div class="grp">${row('Remembers this many turns', `<div class="step" style="margin-top:0"><button class="ib" data-a="brain-turns" data-d="-1" aria-label="Fewer turns" ${cfg.brain.turns <= 0 ? 'disabled' : ''}>${icon('minus')}</button><output id="brain-turns" aria-live="polite">${cfg.brain.turns}</output><button class="ib" data-a="brain-turns" data-d="1" aria-label="More turns" ${cfg.brain.turns >= 5 ? 'disabled' : ''}>${icon('add')}</button></div>`)}</div>`;
+  if (user && !locked) {
+    out += '</section><section>' + caption('People') + `<div class="grp" id="people" style="margin-bottom:14px">${(S.people || [user]).map((p) => `<div class="r" data-person="${esc(p.name)}"><div class="sp"><div class="t">${esc(p.name)}</div><div class="s">${p.role === 'admin' ? 'Admin' : 'Member'}${p.name === user.name ? ' · you' : ''}</div></div>${p.name === user.name ? '' : `<button class="ib" data-a="open-remove-user" data-name="${esc(p.name)}" aria-label="Remove ${esc(p.name)}">${icon('trash', 22)}</button>`}</div>`).join('')}</div>
+<button class="tonal" id="add-person" data-a="open-add-user">${icon('add')}Add a person</button>`;
+  }
+  if (!locked) {
+    out += '</section><section>' + caption('Toy') + `<label class="fld on"><span>Name</span><input id="set-toyName" data-in="cfg:toyName" maxlength="30" autocomplete="off" placeholder="${DEFAULT_SETTINGS.toyName}"></label>`;
+    out += '</section><section>' + caption('Talking') + `<div class="grp">${toggle('playAnswers', 'Play answers aloud')}${row('Longest recording', chips(RECORD_SECONDS.map((s) => [s, `${s} s`]), cfg.maxSeconds, 'set-seconds'))}</div>`;
+    out += '</section><section>' + caption('Screens') + `<div class="grp">${toggle('showRules', 'Show Rules')}</div>`;
+    out += '</section><section>' + caption('Your personalities');
+    if (cfg.presets.length) {
+      out += `<div class="grp" id="custom-presets" style="margin-bottom:14px">${cfg.presets.map((p) => `<div class="r"><div class="sp"><div class="t">${esc(p.name)}</div><div class="s clamp">${esc(p.text)}</div></div><button class="ib" data-a="remove-preset" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">${icon('trash', 22)}</button></div>`).join('')}</div>`;
+    }
+    out += `<button class="tonal" id="add-personality" data-a="open-add-preset" ${cfg.presets.length >= MAX_CUSTOM_PRESETS ? 'disabled' : ''}>${icon('add')}Add a personality</button>`;
+    if (connected() && S.kit.caps.settings) {
+      out += '</section><section>' + caption('Toy brain') + `<label class="fld on"><span>Companion prompt</span><textarea id="brain-companion" data-in="cfg:companion" maxlength="${MAX_BRAIN_TEXT}" rows="3" placeholder="Built-in"></textarea></label>
+  <label class="fld on"><span>Storyteller prompt</span><textarea id="brain-story" data-in="cfg:story" maxlength="${MAX_BRAIN_TEXT}" rows="3" placeholder="Built-in"></textarea></label>
+  <div class="grp">${row('Remembers this many turns', `<div class="step" style="margin-top:0"><button class="ib" data-a="brain-turns" data-d="-1" aria-label="Fewer turns" ${cfg.brain.turns <= 0 ? 'disabled' : ''}>${icon('minus')}</button><output id="brain-turns" aria-live="polite">${cfg.brain.turns}</output><button class="ib" data-a="brain-turns" data-d="1" aria-label="More turns" ${cfg.brain.turns >= 5 ? 'disabled' : ''}>${icon('add')}</button></div>`)}</div>`;
+    }
   }
   if (S.install) out += `</section><section>${caption('This device')}<button class="tonal" data-a="install" id="install">${icon('download')}Install app</button>`;
   out += '</section></div>';
-  out += `<button class="tonal" style="margin-top:26px;--c:var(--bad)" id="reset-settings" data-a="open-reset">Reset settings</button>`;
+  if (!locked) out += `<button class="tonal" style="margin-top:26px;--c:var(--bad)" id="reset-settings" data-a="open-reset">Reset settings</button>`;
   return out;
 }
 
@@ -700,6 +789,22 @@ ${sh.trigger === 'movement' ? '' : `<div class="step"><button class="ib" data-a=
 <label class="fld ${sh.err && sh.err !== 'name' ? 'err' : ''}"><span>How it should talk</span><textarea id="preset-text" data-in="ptext" maxlength="${MAX_INSTRUCTION}" rows="4" placeholder="You are a gentle pirate who loves the sea."></textarea></label>
 ${sh.err ? `<div class="ferr" id="preset-error">${esc(sh.err === 'name' ? 'Give it a name' : sh.err)}</div>` : ''}
 <button class="btn" id="save-preset" data-a="save-preset">Add</button>`;
+  } else if (sh.type === 'add-user') {
+    body = `<h2 id="sheet-title">Add a person</h2>
+<label class="fld"><span>Name</span><input id="user-name" data-in="uname" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<label class="fld"><span>Password (6 or more characters)</span><input id="user-password" data-in="upass" type="password" maxlength="200" autocomplete="new-password"></label>
+<div class="chips" style="margin-bottom:6px">${[['member', 'Member'], ['admin', 'Admin']].map((r) => `<button class="chip" id="role-${r[0]}" data-a="user-role" data-v="${r[0]}" aria-pressed="${sh.role === r[0]}"><span>${r[1]}</span></button>`).join('')}</div>
+<p class="s" style="margin-bottom:14px">${sh.role === 'admin' ? 'Admins add people, change settings and clear memory.' : 'Members talk to the toy and pick its personality.'}</p>
+${sh.err ? `<div class="ferr" id="user-error" role="alert">${esc(sh.err)}</div>` : ''}
+<button class="btn" id="save-user" data-a="save-user" ${sh.busy ? 'disabled' : ''}>Add</button>`;
+  } else if (sh.type === 'remove-user') {
+    body = `<h2 id="sheet-title">Remove ${esc(sh.name)}?</h2><button class="tonal" style="--c:var(--bad)" id="confirm-remove-user" data-a="remove-user">${icon('trash')}Remove</button>`;
+  } else if (sh.type === 'password') {
+    body = `<h2 id="sheet-title">Change password</h2>
+<label class="fld"><span>Current password</span><input id="pw-current" data-in="current" type="password" maxlength="200" autocomplete="current-password"></label>
+<label class="fld"><span>New password (6 or more characters)</span><input id="pw-new" data-in="password" type="password" maxlength="200" autocomplete="new-password"></label>
+${sh.err ? `<div class="ferr" id="pw-error" role="alert">${esc(sh.err)}</div>` : ''}
+<button class="btn" id="save-password" data-a="save-password" ${sh.busy ? 'disabled' : ''}>Change</button>`;
   } else if (sh.type === 'reset') {
     body = `<h2 id="sheet-title">Reset all settings?</h2><button class="tonal" style="--c:var(--bad)" id="confirm-reset" data-a="reset-settings">Reset</button>`;
   } else if (sh.type === 'mic-help') {
@@ -753,6 +858,19 @@ function render() {
   if (S.sheet?.type === 'add-preset') {
     sync('preset-name', S.sheet.pname);
     sync('preset-text', S.sheet.ptext);
+  }
+  if (S.sheet?.type === 'add-user') {
+    sync('user-name', S.sheet.uname);
+    sync('user-password', S.sheet.upass);
+  }
+  if (S.sheet?.type === 'password') {
+    sync('pw-current', S.sheet.current);
+    sync('pw-new', S.sheet.password);
+  }
+  if (S.gate) {
+    sync('gate-name', S.gate.name);
+    sync('gate-password', S.gate.password);
+    sync('gate-code', S.gate.code);
   }
   sync('set-toyName', S.edit.toyName);
   sync('brain-companion', S.edit.companion);
@@ -922,6 +1040,95 @@ const actions = {
       snack(e.message, true);
     }
   },
+  async 'gate-submit'() {
+    const g = S.gate;
+    if (!g || g.busy) return;
+    if (!g.name.trim() || !g.password) {
+      g.err = 'Type your name and password.';
+      render();
+      return;
+    }
+    g.busy = true;
+    render();
+    try {
+      const done = g.mode === 'setup' ? await g.kit.setup(g.name.trim(), g.password, g.code.trim()) : await g.kit.login(g.name.trim(), g.password);
+      if (S.gate !== g) return;
+      setToken(g.entry.id, done.token);
+      enter(g.kit, g.entry);
+      snack(g.mode === 'setup' ? 'Admin account created.' : `Signed in as ${done.user.name}.`);
+    } catch (e) {
+      if (S.gate !== g) return;
+      g.busy = false;
+      g.err = e?.message || 'Could not sign in.';
+      render();
+    }
+  },
+  'gate-cancel'() {
+    S.gate = null;
+    store.set('last', null);
+    render();
+  },
+  async 'sign-out'() {
+    const kit = S.kit;
+    if (!kit?.caps.auth) return;
+    const entry = entryFor(kit.id);
+    await kit.logout();
+    setToken(kit.id, '');
+    if (S.kit !== kit) return;
+    disconnect(false);
+    S.tab = 'home';
+    snack('Signed out.');
+    if (entry) connect(entry);
+  },
+  'open-password': (d, el) => openSheet({ type: 'password', current: '', password: '', err: null, busy: false }, el),
+  async 'save-password'() {
+    const sh = S.sheet;
+    if (!sh || sh.busy) return;
+    sh.busy = true;
+    render();
+    try {
+      await S.kit.changePassword(sh.current, sh.password);
+      if (S.sheet === sh) closeSheet();
+      snack('Password changed.');
+    } catch (e) {
+      sh.busy = false;
+      sh.err = e?.message || 'Could not change it.';
+      render();
+    }
+  },
+  'open-add-user': (d, el) => openSheet({ type: 'add-user', uname: '', upass: '', role: 'member', err: null, busy: false }, el),
+  'user-role'(d) {
+    S.sheet.role = d.v;
+    render();
+  },
+  async 'save-user'() {
+    const sh = S.sheet;
+    if (!sh || sh.busy) return;
+    sh.busy = true;
+    render();
+    try {
+      const made = await S.kit.addUser(sh.uname.trim(), sh.upass, sh.role);
+      S.people = [...(S.people || []), made];
+      if (S.sheet === sh) closeSheet();
+      snack(`${made.name} added.`);
+    } catch (e) {
+      sh.busy = false;
+      sh.err = e?.message || 'Could not add.';
+      render();
+    }
+  },
+  'open-remove-user': (d, el) => openSheet({ type: 'remove-user', name: d.name }, el),
+  async 'remove-user'() {
+    const name = S.sheet?.name;
+    closeSheet();
+    try {
+      await S.kit.removeUser(name);
+      S.people = (S.people || []).filter((p) => p.name !== name);
+      snack(`${name} removed.`);
+    } catch (e) {
+      snack(e?.message || 'Could not remove.', true);
+    }
+  },
   filter(d) {
     S.filter = d.kind;
     render();
@@ -1065,7 +1272,12 @@ document.addEventListener('input', (ev) => {
   if (!key) return;
   if (key === 'chat') S.chatText = el.value;
   else if (key === 'instruction') S.draft = { presetId: null, text: el.value };
-  else if (key.startsWith('cfg:')) {
+  else if (key.startsWith('gate:')) {
+    if (S.gate) {
+      S.gate[key.slice(5)] = el.value;
+      S.gate.err = null;
+    }
+  } else if (key.startsWith('cfg:')) {
     // The box keeps exactly what was typed; the saved copy is the cleaned one.
     const field = key.slice(4);
     S.edit[field] = el.value;
@@ -1088,6 +1300,15 @@ document.addEventListener('keydown', (ev) => {
   } else if (ev.key === 'Enter' && (ev.target.id === 'toy-address' || ev.target.id === 'toy-name')) {
     ev.preventDefault();
     actions['submit-toy']();
+  } else if (ev.key === 'Enter' && ['gate-name', 'gate-password', 'gate-code'].includes(ev.target.id)) {
+    ev.preventDefault();
+    actions['gate-submit']();
+  } else if (ev.key === 'Enter' && ['user-name', 'user-password'].includes(ev.target.id)) {
+    ev.preventDefault();
+    actions['save-user']();
+  } else if (ev.key === 'Enter' && ['pw-current', 'pw-new'].includes(ev.target.id)) {
+    ev.preventDefault();
+    actions['save-password']();
   } else if (ev.key === 'Tab' && S.sheet) {
     const items = [...$('sheet').querySelectorAll('button:not([disabled]),input,textarea')];
     if (!items.length) return;

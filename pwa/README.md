@@ -52,6 +52,7 @@ Either way the app finds the toy by itself and shows it as **This toy**.
 |---|---|
 | Typed chat, "Remembers" list | `kit/spirit_addon.py` (`/api/chat`, `/api/memory`) |
 | Settings saved for every phone, Toy brain | `/api/settings`, kept in `spirit-settings.json` |
+| Accounts: sign-in, admin and member roles | `kit/spirit_auth.py` (`/api/auth`, `/api/users`), kept in `spirit-users.json` |
 | https for phone microphones | `--https` (home-made certificate in `.cert/`) |
 
 The app reads `/openapi.json` to see which extras a toy has, and hides what is
@@ -91,7 +92,10 @@ This runs in headless Chrome:
    (`src/server.py`, `model.py`, `memory.py`, `stt.py`, `tts.py`), including a
    recording from a pretend microphone, playback, and the offline copy;
 3. the same server started with `spirit.py`, plain and with `--https`
-   (settings saved on the toy, Toy brain, and that only app files are offered).
+   (accounts and roles, settings saved on the toy, Toy brain, and that only app
+   files are offered).
+
+`python3 tests/test_auth.py` checks the account rules alone and needs nothing installed.
 
 Only the three heavy AI libraries are swapped for small stand-ins
 (`tools/fake_libs`), so the tests check the wiring, not what the model says.
@@ -127,10 +131,11 @@ tools/                       dev server, test runners, stand-in AI libraries
 | SCR-03 | Rules: demo toy only until the real toy has sensors |
 | NFR-08 | No outside requests: fonts and icons are in the folder (checked by a test) |
 | NFR-11, RSK-04 | Lost link shown within 8 s, reconnects by itself (checked by a test) |
+| BR-02, SEC-01 | Authorised users only: sign-in with name and password; admin and member roles; setup code for the first account (needs `spirit.py`) |
 | Ch 4.6.1 | `js/core.js`, checked again by the add-on |
 
-Not covered yet, because the toy server does not have them: pairing token
-(BR-02, SEC-01), sensor rules on the real toy (BR-04), the toy's own activity log.
+Not covered yet, because the toy server does not have them: sensor rules on the
+real toy (BR-04), the toy's own activity log.
 
 ## Fonts
 

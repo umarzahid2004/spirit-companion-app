@@ -32,7 +32,10 @@ export class HttpKit {
     this.id = o.id || o.base;
     this.name = o.name || 'Toy';
     this.demo = false;
-    this.caps = { voice: true, text: false, memory: false, rules: false, why: false, settings: false };
+    this.caps = { voice: true, text: false, memory: false, rules: false, why: false, settings: false, auth: false };
+    this.token = o.token || '';
+    this.user = null;
+    this.onSignedOut = o.onSignedOut || (() => {});
     this._fetch = o.fetch || ((...a) => fetch(...a));
     const pageProtocol = o.pageProtocol ?? (typeof location !== 'undefined' ? location.protocol : 'http:');
     let host = '';
@@ -49,15 +52,21 @@ export class HttpKit {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     const opts = { ...init, signal: ctl.signal };
+    delete opts.quiet;
+    if (this.token) opts.headers = { ...(init.headers || {}), Authorization: `Bearer ${this.token}` };
     try {
+      let res = null;
       if (this._local) {
         try {
-          return await this._fetch(this.base + path, { ...opts, targetAddressSpace: 'local' });
+          res = await this._fetch(this.base + path, { ...opts, targetAddressSpace: 'local' });
         } catch (e) {
           if (ctl.signal.aborted) throw e;
         }
       }
-      return await this._fetch(this.base + path, opts);
+      res = res || await this._fetch(this.base + path, opts);
+      // The toy no longer accepts this sign-in (signed out elsewhere, or removed).
+      if (res.status === 401 && this.user && !init.quiet) this.onSignedOut();
+      return res;
     } catch (e) {
       if (ctl.signal.aborted) throw new KitError('The toy took too long to answer.');
       throw new KitError('Could not reach the toy.');
@@ -82,6 +91,7 @@ export class HttpKit {
     this.caps.text = !!paths['/api/chat'];
     this.caps.memory = !!paths['/api/memory'];
     this.caps.settings = !!paths['/api/settings'];
+    this.caps.auth = !!paths['/api/auth'];
     this.title = doc?.info?.title || '';
     return this;
   }
@@ -103,6 +113,7 @@ export class HttpKit {
       detail = (await res.json())?.detail || '';
     } catch { /* not json */ }
     if (typeof detail !== 'string') detail = '';
+    if (res.status === 401 && !detail.startsWith('Wrong')) return new KitError('Please sign in again.');
     if (res.status === 503) return new KitError('The toy is still waking up. Try again in a moment.');
     if (res.status === 400 && /transcribe/i.test(detail)) return new KitError('Did not catch that. Hold a little longer.');
     return new KitError(detail ? detail.slice(0, 120) : 'The toy could not answer.');
@@ -154,6 +165,64 @@ export class HttpKit {
     });
     if (!res.ok) throw await this._fail(res);
     return await res.json();
+  }
+
+  // ---- accounts (needs spirit.py)
+
+  async _json(method, path, body, quiet = false) {
+    const init = { method, cache: 'no-store', quiet };
+    if (body) {
+      init.headers = { 'Content-Type': 'application/json' };
+      init.body = JSON.stringify(body);
+    }
+    const res = await this._request(path, init);
+    if (!res.ok) throw await this._fail(res);
+    return await res.json();
+  }
+
+  /** {setup, local, user}: whether the first account is still to be made, and who is signed in. */
+  async authState() {
+    const state = await this._json('GET', 'api/auth');
+    this.user = state.user || null;
+    return state;
+  }
+
+  async _signedIn(data) {
+    this.token = data.token;
+    this.user = data.user;
+    return data;
+  }
+
+  async setup(name, password, code) {
+    return this._signedIn(await this._json('POST', 'api/auth/setup', { name, password, code }, true));
+  }
+
+  async login(name, password) {
+    return this._signedIn(await this._json('POST', 'api/auth/login', { name, password }, true));
+  }
+
+  async logout() {
+    try {
+      await this._json('POST', 'api/auth/logout', null, true);
+    } catch { /* signed out here either way */ }
+    this.token = '';
+    this.user = null;
+  }
+
+  changePassword(current, password) {
+    return this._json('PUT', 'api/auth/password', { current, password }, true);
+  }
+
+  users() {
+    return this._json('GET', 'api/users');
+  }
+
+  addUser(name, password, role) {
+    return this._json('POST', 'api/users', { name, password, role });
+  }
+
+  removeUser(name) {
+    return this._json('DELETE', 'api/users/' + encodeURIComponent(name));
   }
 
   async memory() {

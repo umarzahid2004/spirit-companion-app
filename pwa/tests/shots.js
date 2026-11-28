@@ -51,6 +51,15 @@ async function spoken() {
   await until(() => D().body.innerText.includes('You said'));
 }
 
+async function enterAs(name, password, wait = 'hero-talk') {
+  await load();
+  await until(() => el('gate-submit'));
+  type('gate-name', name);
+  type('gate-password', password);
+  click('gate-submit');
+  await until(() => el(wait));
+}
+
 const SHOTS = {
   // --- demo toy
   'home-first-run': () => load(),
@@ -91,6 +100,19 @@ const SHOTS = {
   'settings-ocean-home': async () => { await load('demo=1&tab=settings'); click(byText('.chip', 'Ocean')); type('set-toyName', 'Bolt'); click('settings-back'); },
   // --- the real toy server (needs the page to be served by it)
   'toy-home': () => load(),
+  // --- accounts (a toy started with spirit.py; take them in this order, starting with no accounts)
+  'auth-setup': async () => { await load(); await until(() => el('gate-submit')); },
+  'auth-settings-admin': async () => {
+    await enterAs('Parent', 'secret12');
+    H().S.tab = 'settings'; H().render(); await until(() => el('add-person')); click('add-person'); type('user-name', 'Sam'); type('user-password', 'samsam12'); click('save-user'); await until(() => D().querySelector('[data-person=Sam]'));
+  },
+  'auth-add-person': async () => {
+    await enterAs('Parent', 'secret12');
+    H().S.tab = 'settings'; H().render(); await until(() => el('add-person')); click('add-person'); type('user-name', 'Kim');
+  },
+  'auth-login-wrong': async () => { await enterAs('Sam', 'nope-nope', 'gate-error'); },
+  'auth-settings-member': async () => { await enterAs('Sam', 'samsam12'); H().S.tab = 'settings'; H().render(); },
+
   'toy-chat-hold-to-talk': () => load('tab=chat'),
   'toy-chat-listening': async () => { await load('tab=chat'); H().fakeSamples = tone(); await until(() => el('talk-button') && !el('talk-button').disabled); el('talk-button').click(); },
   'toy-chat-answer-speaking': spoken,

@@ -11,6 +11,10 @@ and adds to it, in memory:
   - the web app, at /spirit/ (and "/" now goes there; the old page stays at /static/index.html)
   - typed chat and memory (kit/spirit_addon.py)
   - /api/settings, so the Settings screen is saved here for every phone
+  - accounts (kit/spirit_auth.py): people sign in; only admins change settings
+
+The first time, the app asks you to create the admin account. Accounts are kept
+in spirit-users.json. Forgot the admin password?  python spirit.py --reset-users
 
 Choices are remembered in spirit-settings.json next to this file. That file can
 also be edited by hand; the Settings screen in the app writes the "app" part.
@@ -28,6 +32,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SETTINGS_FILE = Path(os.environ.get("SPIRIT_SETTINGS") or HERE / "spirit-settings.json")
+USERS_FILE = Path(os.environ.get("SPIRIT_USERS") or HERE / "spirit-users.json")
 APP_FILES = ["index.html", "app.css", "sw.js", "manifest.webmanifest"]
 APP_FOLDERS = ["js", "fonts", "icons"]
 ACCENTS = ["ember", "ocean", "forest", "plum", "slate"]
@@ -228,8 +233,8 @@ def attach(app, app_state, settings, dev=False):
         routes.append(Mount("/spirit/tests", app=Fresh(directory=str(HERE / "tests"))))
     app.router.routes[0:0] = routes
 
+    sys.path.insert(0, str(HERE / "kit"))
     if settings["server"]["addon"]:
-        sys.path.insert(0, str(HERE / "kit"))
         from spirit_addon import install
         install(app, app_state)
 
@@ -270,6 +275,10 @@ def attach(app, app_state, settings, dev=False):
         apply_brain()
         return settings["app"]
 
+    # Added last so it runs first: nothing above answers before the sign-in check.
+    from spirit_auth import install as install_accounts
+    return install_accounts(app, USERS_FILE)
+
 
 # ------------------------------------------------------------------ start
 
@@ -283,8 +292,12 @@ def main():
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
     parser.add_argument("--host", default="0.0.0.0", help="use 127.0.0.1 to keep it on this computer only")
     parser.add_argument("--dev", action="store_true", help="also serve the tests")
+    parser.add_argument("--reset-users", action="store_true", help="delete every account, then ask for a new admin")
     args = parser.parse_args()
 
+    if args.reset_users and os.environ.get("SPIRIT_RELAUNCHED") != "1" and USERS_FILE.exists():
+        USERS_FILE.unlink()
+        say("All accounts were deleted. The app will ask for a new admin account.")
     settings = load_settings()
     server = settings["server"]
     repo = find_repo(args.repo or server["repo"])
@@ -333,7 +346,7 @@ def main():
         say("Download them as described in the AI-Toy-FYP README (Step 4), then start again.")
         return 1
 
-    attach(toy.app, toy.app_state, settings, dev=args.dev)
+    accounts = attach(toy.app, toy.app_state, settings, dev=args.dev)
 
     ips = [ip for ip in local_ips() if ip != "127.0.0.1"]
     ssl = {}
@@ -355,6 +368,9 @@ def main():
         say("  The phone will warn about the certificate the first time: tap Advanced, then Proceed.")
     else:
         say("  Phones need https for the microphone. Start with --https to get it.")
+    if accounts.setup_code:
+        say("  First time: the app asks you to create the admin account.")
+        say(f"  Doing that from a phone? It asks for this setup code:  {accounts.setup_code}")
     say("  Press Ctrl+C to stop.")
     say()
     if server["open_browser"] and not args.no_browser:
