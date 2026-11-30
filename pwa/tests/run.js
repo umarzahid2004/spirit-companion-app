@@ -90,13 +90,19 @@ test('unit: instructions are cleaned and capped at 500', () => {
   eq(core.validateInstruction(';;;'), 'No usable text');
   eq(core.validateInstruction('Be kind'), null);
 });
-test('unit: rule conditions read as plain words', () => {
-  eq(core.humanCondition('temp > 30'), 'Warmer than 30°');
-  eq(core.humanCondition('temperature < 18'), 'Colder than 18°');
-  eq(core.humanCondition('motion detected'), 'Movement');
-  eq(core.humanCondition('door open'), 'door open');
-  eq(core.actionLabel('SPEAK_MESSAGE'), 'Speak');
-  eq(core.actionLabel('RUN_SHELL'), null);
+test('unit: rules: ready-made first, own rules cleaned, joined for the toy', () => {
+  const d = core.cleanSettings(null);
+  eq(d.rules.map((r) => r.id).join(), core.RULE_PRESETS.map((r) => r.id).join());
+  eq(d.rules.filter((r) => r.on).map((r) => r.id).join(), 'clean,adult');
+  const c = core.cleanSettings({ rules: [
+    { id: 'clean', on: false, text: 'changed' }, { id: 'cab1', text: '  No talk of; scary films  ', on: true },
+    { id: 'cab2', text: 'Off one', on: false }, { id: '<x>', text: 'bad id' }, { id: 'cab3', text: '' },
+  ] });
+  eq(c.rules.find((r) => r.id === 'clean').on, false);
+  eq(c.rules.find((r) => r.id === 'clean').text, core.RULE_PRESETS[0].text, 'ready-made words cannot be changed');
+  eq(JSON.stringify(c.rules.slice(core.RULE_PRESETS.length)), JSON.stringify([{ id: 'cab1', text: 'No talk of scary films', on: true }, { id: 'cab2', text: 'Off one', on: false }]));
+  eq(core.rulesText(c), `Always follow these rules: ${core.RULE_PRESETS[1].text} No talk of scary films.`);
+  eq(core.rulesText({ rules: [] }), '');
 });
 test('unit: toy addresses', () => {
   eq(core.parseToyAddress('192.168.1.50').base, 'http://192.168.1.50:8000/');
@@ -167,7 +173,7 @@ test('unit: HttpKit learns what the toy can do', async () => {
   eq(calls[0], 'http://t/openapi.json');
   eq(kit.caps.text, true);
   eq(kit.caps.memory, false);
-  eq(kit.caps.rules, false);
+  eq(kit.caps.activity, false);
   let msg = '';
   await new HttpKit({ base: 'http://t/', pageProtocol: 'http:', fetch: async () => json({ paths: {} }) }).connect().catch((e) => (msg = e.message));
   eq(msg, 'That address is not a toy.');
@@ -210,29 +216,13 @@ test('unit: HttpKit.talk sends audio and mode, reads the texts', async () => {
   await kit.chat('hi', 'companion').catch((e) => (msg = e.message));
   eq(msg, 'This toy only listens to voice.');
 });
-test('unit: demo rules run once when the limit is crossed', () => {
-  const events = [];
-  const kit = new DemoKit({ onEvent: (e) => events.push(e) });
-  kit.step(29);
-  kit.step(31);
-  kit.step(32);
-  eq(events.filter((e) => e.msg?.startsWith('Rule ran')).length, 1);
-  ok(kit.rules[0].lastRun, 'last run recorded');
-  let msg = '';
-  try {
-    kit.addRule('temp > 1', 'RUN_SHELL');
-  } catch (e) {
-    msg = e.message;
-  }
-  eq(msg, 'The toy cannot do that action.');
-});
-
 // ------------------------------------------------------------------ app with the demo toy
 
 function demoTests() {
-  test('first run: no toy, status shown, five tabs', async () => {
+  test('first run: no toy, no demo, status shown, five tabs', async () => {
     await load('standalone=1');
     eq(el('hero-headline').innerText, 'No toy yet');
+    ok(el('add-toy') && !el('try-demo'), 'only "Add your toy", no demo');
     ok(el('link-status').innerText.includes('Not connected'));
     eq(D().querySelectorAll('#nav [id^=tab-]').length, 5);
     for (const t of ['personality', 'rules', 'chat', 'activity']) go(t);
@@ -241,13 +231,12 @@ function demoTests() {
     ok(txt().includes('Connect a toy to chat'));
     ok(el('chat-field').disabled && el('chat-send').disabled);
     go('rules');
-    ok(txt().includes('Connect a toy to see its rules'));
+    ok(el('ready-rules'), 'rules can be set before a toy is connected');
+    ok(!/temperature|°/i.test(txt()), 'no temperature anywhere');
   });
   test('demo: connect, quiet header, memory shown', async () => {
-    await load('standalone=1');
-    click('try-demo');
-    ok(el('link-status').innerText.includes('Connecting'));
-    await until(() => el('hero-headline').innerText === 'Demo toy' && !el('link-status'), 'demo connected');
+    await load('demo=1');
+    await until(() => el('hero-headline').innerText === 'Spirit' && !el('link-status'), 'demo connected');
     eq(el('hero-detail').innerText, 'Ready');
     await until(() => el('memory')?.innerText.includes('Sam'), 'memory');
     click('forget');
@@ -285,7 +274,7 @@ function demoTests() {
     ok(el('talk-button').classList.contains('live'));
     await sleep(450);
     W().dispatchEvent(new P('pointerup', { bubbles: true }));
-    await until(() => txt().includes('Is it hot in here?') && /It is \d+\.\d degrees/.test(txt()), 'voice reply');
+    await until(() => txt().includes('Why is the sky blue?') && txt().includes('scatters the blue'), 'voice reply');
     await idle();
     el('talk-button').dispatchEvent(new P('pointerdown', { bubbles: true, cancelable: true }));
     W().dispatchEvent(new P('pointerup', { bubbles: true }));
@@ -329,57 +318,77 @@ function demoTests() {
     eq(el('instruction-field').value, 'Talk like a pirate always');
     ok(!el('active-profile-badge'));
   });
-  test('rules: sensor card, add from choices, pause, delete', async () => {
+  test('rules: ready-made on and off, own rules, kept after reload', async () => {
     await load('demo=1&tab=rules');
-    ok(/^\d+\.\d°$/.test(el('temperature-value').innerText));
-    ok(['Someone nearby', 'No movement'].includes(el('motion-value').innerText));
-    eq(D().querySelectorAll('[data-rule]').length, 2);
+    ok(!/temperature|°/i.test(txt()), 'no temperature');
+    eq(D().querySelectorAll('#ready-rules [data-rule]').length, core.RULE_PRESETS.length);
+    eq(el('rules-count').innerText, '2 rules on');
+    const sw = (id) => D().querySelector(`[data-rule=${id}] .switch`);
+    eq(sw('clean').getAttribute('aria-checked'), 'true');
+    eq(sw('clean').getAttribute('aria-label'), 'No bad words');
+    eq(sw('kind').getAttribute('aria-checked'), 'false');
+    sw('kind').click();
+    eq(sw('kind').getAttribute('aria-checked'), 'true');
+    eq(el('rules-count').innerText, '3 rules on');
+    sw('clean').click();
+    eq(sw('clean').getAttribute('aria-checked'), 'false');
     click('open-add-rule');
-    eq(el('rule-degrees').innerText, '30°');
     ok(D().getElementById('sheet').contains(D().activeElement), 'focus moved into the sheet');
-    click('trigger-colder');
-    eq(el('rule-degrees').innerText, '18°');
-    click(D().querySelector('[data-a=degrees][data-d="1"]'));
-    eq(el('rule-degrees').innerText, '19°');
-    click(byText('.chip', 'Alert'));
-    click('add-rule');
-    await until(() => byText('.rulebtn .t', 'Colder than 19°'), 'new rule row');
-    eq(byText('.rulebtn .t', 'Colder than 19°').nextElementSibling.innerText, 'Alert');
-    eq(W().__spirit.S.kit.rules.at(-1).condition, 'temp < 19');
-    click('open-add-rule');
-    click('trigger-movement');
-    ok(!el('rule-degrees'));
-    click('add-rule');
-    eq(D().querySelectorAll('[data-rule]').length, 4);
-    const sw = D().querySelector('[data-rule=r1] .switch');
-    eq(sw.getAttribute('aria-checked'), 'true');
-    eq(sw.getAttribute('aria-label'), 'Rule on: Warmer than 30°');
-    sw.click();
-    eq(D().querySelector('[data-rule=r1] .switch').getAttribute('aria-checked'), 'false');
-    click(D().querySelector('[data-rule=r1] .rulebtn'));
-    ok(txt().includes('never ran'));
-    click('delete-rule');
-    eq(D().querySelectorAll('[data-rule]').length, 3);
+    click('save-rule');
+    eq(el('rule-error').innerText, 'Write the rule first');
+    type('rule-text', 'Never talk about scary films');
+    click('save-rule');
+    await until(() => el('own-rules')?.innerText.includes('Never talk about scary films'), 'own rule row');
     ok(el('sheet').hidden);
+    eq(el('rules-count').innerText, '3 rules on');
+    const text = core.rulesText(JSON.parse(localStorage.getItem('spirit.settings')));
+    ok(text.includes('Never talk about scary films.') && text.includes('Always be kind') && !text.includes('swear'), text);
+    await load('demo=1&tab=rules', { keep: true });
+    eq(sw('kind').getAttribute('aria-checked'), 'true', 'kept after reload');
+    click(D().querySelector('#own-rules [data-a=remove-rule]'));
+    ok(!el('own-rules'));
     go('activity');
-    ok(txt().includes('Rule added: Colder than 19°') && txt().includes('Rule removed: Warmer than 30°'));
+    ok(txt().includes('Rule deleted: Never talk about scary films'));
   });
-  test('activity: filters and clear', async () => {
+  test('activity: spoken and typed chats, with replies, filters and clear', async () => {
     await load('demo=1&tab=chat');
     type('chat-field', 'hello');
     click('chat-send');
     await idle();
+    await say();
+    await idle();
     go('activity');
-    ok(txt().includes('Heard "hello"') && txt().includes('Toy started'));
+    ok(txt().includes('Typed "hello"') && txt().includes('Replied "Hello, Sam!'), 'typed chat with the reply');
+    ok(txt().includes('Heard "Why is the sky blue?"'), 'spoken chat');
+    ok(txt().includes('Connected to Spirit'));
+    click('filter-Typed');
+    eq(D().querySelectorAll('.ev').length, 1);
     click('filter-Voice');
-    eq(el('filter-Voice').getAttribute('aria-pressed'), 'true');
     eq(D().querySelectorAll('.ev').length, 1);
     click('filter-All');
     click('clear-activity');
     click('confirm-clear');
     ok(txt().includes('Nothing yet'));
     ok(el('clear-activity').disabled);
-    eq(localStorage.getItem('spirit.log'), null, 'demo activity is never saved');
+  });
+  test('one toy: rename it, and it is the only one', async () => {
+    await load('demo=1');
+    eq(D().querySelectorAll('[data-toy]').length, 1);
+    eq(el('toy-name').innerText, 'Spirit');
+    click('rename-toy');
+    eq(D().activeElement.id, 'rename-field');
+    eq(el('rename-field').value, 'Spirit');
+    type('rename-field', '   ');
+    click('save-rename');
+    eq(el('rename-error').innerText, 'Give it a name');
+    type('rename-field', 'Teddy');
+    el('rename-field').dispatchEvent(new (W().KeyboardEvent)('keydown', { key: 'Enter', bubbles: true }));
+    ok(el('sheet').hidden);
+    eq(el('toy-name').innerText, 'Teddy');
+    eq(el('hero-headline').innerText, 'Teddy');
+    eq(D().title, 'Teddy');
+    click(byText('.navset', 'Settings') || 'open-settings');
+    eq(el('set-toyName').value, 'Teddy', 'same name in Settings');
   });
   test('add a toy: checks, escape, failure message', async () => {
     await load('standalone=1');
@@ -391,8 +400,6 @@ function demoTests() {
     ok(!el('toy-address-error'), 'error clears while typing');
     click('connect-toy');
     eq(el('toy-address-error').innerText, 'Like 192.168.1.50');
-    click(byText('#sheet button', 'More options'));
-    ok(el('toy-name'));
     D().dispatchEvent(new (W().KeyboardEvent)('keydown', { key: 'Escape', bubbles: true }));
     ok(el('sheet').hidden);
     eq(D().activeElement.id, 'add-toy', 'focus returns to the button');
@@ -433,9 +440,7 @@ function demoTests() {
     click('set-playAnswers');
     eq(el('set-playAnswers').getAttribute('aria-checked'), 'false');
     click(byText('.chip', '10 s'));
-    click('set-showRules');
-    eq(D().querySelectorAll('#nav [id^=tab-]').length, 4);
-    ok(!el('tab-rules'));
+    ok(!el('set-showRules'), 'Rules can no longer be hidden');
     click('add-personality');
     click('save-preset');
     eq(el('preset-error').innerText, 'Give it a name');
@@ -466,7 +471,6 @@ function demoTests() {
     click('reset-settings');
     click('confirm-reset');
     eq(el('set-toyName').value, 'Spirit');
-    eq(D().querySelectorAll('#nav [id^=tab-]').length, 5);
     ok(core.ACCENTS.ember[D().documentElement.dataset.theme].includes(D().documentElement.style.getPropertyValue('--accent')), 'colour is back to Ember');
   });
   test('accessibility: names, tap sizes, contrast in both themes', async () => {
@@ -523,7 +527,7 @@ function toyTests(addon, settings, auth) {
   if (auth) {
     const json = (body, token) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body) });
     test('accounts: nothing private answers before sign-in', async () => {
-      for (const [method, path] of [['GET', '/api/settings'], ['PUT', '/api/settings'], ['GET', '/api/memory'], ['DELETE', '/api/memory'], ['POST', '/api/chat'], ['POST', '/talk'], ['GET', '/api/users'], ['POST', '/api/users'], ['POST', '/api/auth/logout'], ['GET', '/docs'], ['GET', '/talk/']]) {
+      for (const [method, path] of [['GET', '/api/settings'], ['PUT', '/api/settings'], ['GET', '/api/memory'], ['DELETE', '/api/memory'], ['POST', '/api/chat'], ['POST', '/talk'], ['GET', '/api/users'], ['POST', '/api/users'], ['GET', '/api/activity'], ['DELETE', '/api/activity'], ['POST', '/api/auth/logout'], ['GET', '/docs'], ['GET', '/talk/']]) {
         eq((await fetch(path, { method })).status, 401, `${method} ${path}`);
       }
       eq((await fetch('/api/settings', { headers: { Authorization: 'Bearer made-up' } })).status, 401, 'a made-up token');
@@ -545,14 +549,14 @@ function toyTests(addon, settings, auth) {
       await until(() => el('gate-error')?.innerText.includes('at least 6'), 'short password refused');
       type('gate-password', 'secret12');
       el('gate-password').dispatchEvent(new (W().KeyboardEvent)('keydown', { key: 'Enter', bubbles: true }));
-      await until(() => el('hero-headline').innerText === 'This toy', 'signed in and connected');
+      await until(() => el('hero-headline').innerText === 'Spirit', 'signed in and connected');
       ok(txt().includes('Admin account created.'));
       remember();
       ok(bearer().length > 30);
       eq((await fetch('/api/auth/setup', json({ name: 'Second', password: 'secret12' }))).status, 409, 'only one first account');
       eq((await (await api('/api/auth')).json()).user.role, 'admin');
       await load();
-      await until(() => el('hero-headline').innerText === 'This toy', 'stays signed in after a reload');
+      await until(() => el('hero-headline').innerText === 'Spirit', 'stays signed in after a reload');
     });
     test('accounts: admin adds a member; members cannot change the toy', async () => {
       await load('tab=settings');
@@ -586,7 +590,7 @@ function toyTests(addon, settings, auth) {
       type('gate-name', 'sam');
       type('gate-password', 'samsam12');
       click('gate-submit');
-      await until(() => el('hero-headline').innerText === 'This toy', 'member signed in');
+      await until(() => el('hero-headline').innerText === 'Spirit', 'member signed in');
       ok(!el('forget'), 'members cannot clear memory');
       click(el('nav-settings') && el('nav-settings').offsetParent ? 'nav-settings' : 'open-settings');
       eq(el('account-role').innerText, 'Member');
@@ -595,6 +599,7 @@ function toyTests(addon, settings, auth) {
       const as = (method, body) => ({ method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + member }, body });
       eq((await fetch('/api/settings', as('PUT', '{}'))).status, 403);
       eq((await fetch('/api/memory', as('DELETE'))).status, 403);
+      eq((await fetch('/api/activity', as('DELETE'))).status, 403, 'members cannot clear the activity');
       eq((await fetch('/api/users', as('GET'))).status, 403);
       eq((await fetch('/api/users', as('POST', '{"name":"Evil","password":"secret12","role":"admin"}'))).status, 403);
       eq((await fetch('/api/settings', as('GET'))).status, 200, 'members can read');
@@ -631,11 +636,13 @@ function toyTests(addon, settings, auth) {
   });
   test('toy: found and connected by itself', async () => {
     await load();
-    await until(() => el('hero-headline').innerText === 'This toy', 'auto connect');
+    await until(() => el('hero-headline').innerText === 'Spirit', 'auto connect');
     ok(!el('link-status'));
-    eq(D().querySelector('[data-toy=local] .t').innerText, 'This toy');
+    eq(el('toy-name').innerText, 'Spirit');
+    eq(D().querySelectorAll('[data-toy]').length, 1, 'just the one toy');
+    ok(!el('add-toy') && !el('remove-toy'), 'the toy serving the app cannot be swapped or removed');
     go('rules');
-    ok(txt().includes('This toy has no sensors yet'));
+    eq(!!el('rules-note'), !settings, 'rules need spirit.py');
   });
   test('toy: a spoken turn goes through POST /talk and plays the answer', async () => {
     await load('tab=chat');
@@ -654,9 +661,9 @@ function toyTests(addon, settings, auth) {
     eq(W().__spirit.S.talk, 'idle');
     ok(el('telemetry'));
     go('activity');
-    ok(txt().includes('Heard "my name is Sam and I am 8"'));
+    await until(() => txt().includes('Heard "my name is Sam and I am 8"') && txt().includes('Replied "[companion] You said: my name is Sam'), 'spoken chat in activity, with the reply');
     await load('tab=activity', { keep: true });
-    ok(txt().includes('Heard "my name is Sam and I am 8"'), 'activity kept after reload');
+    await until(() => txt().includes('Heard "my name is Sam and I am 8"'), 'activity kept after reload');
   });
   test('toy: personality travels with each turn', async () => {
     await load('tab=personality');
@@ -738,6 +745,41 @@ function toyTests(addon, settings, auth) {
       click('chat-send');
       await until(() => txt().includes('[companion] You said: hello'), 'built-in prompt is back');
     });
+    test('launcher: rules reach the model, for every personality', async () => {
+      await api('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      await load('tab=rules');
+      await until(() => el('rules-count')?.innerText === '2 rules on', 'default rules loaded from the toy');
+      ok(!el('rules-note'));
+      D().querySelector('[data-rule=adult] .switch').click();
+      click('open-add-rule');
+      type('rule-text', 'Never talk about scary films');
+      click('save-rule');
+      let saved;
+      await until(() => (api('/api/settings').then((r) => r.json()).then((j) => (saved = j)), saved?.rules?.some((r) => r.text === 'Never talk about scary films')), 'rules saved on the toy');
+      eq(saved.rules.find((r) => r.id === 'adult').on, false);
+      const chat = async (mode) => (await (await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'hi', mode, speak: false }) })).json()).reply;
+      const companion = await chat('companion');
+      ok(companion.startsWith('[companion]') && companion.includes('swear words') && companion.includes('Never talk about scary films.') && !companion.includes('18+'), companion);
+      ok((await chat('story_teller')).includes('Never talk about scary films.'), 'storyteller follows the rules');
+      const custom = await chat('You are a pirate');
+      ok(custom.startsWith('[custom You are a pirate') && custom.includes('Never talk about scary films.'), custom);
+      await api('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rules: saved.rules.map((r) => ({ ...r, on: false })) }) });
+      ok(!(await chat('You are a pirate')).includes('[rules:'), 'switched off everywhere');
+      await api('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    });
+    test('launcher: the toy keeps every chat, from any phone', async () => {
+      await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'typed on another phone', mode: 'companion', speak: false }) });
+      await load('tab=activity');
+      await until(() => txt().includes('Typed "typed on another phone"'), 'a chat from another phone');
+      ok(txt().includes('Replied "[companion] You said: typed on another phone'));
+      const items = (await (await api('/api/activity')).json()).items;
+      eq(items[0].kind, 'chat');
+      if (auth) eq(items[0].who, 'Parent', 'who sent it');
+      click('clear-activity');
+      click('confirm-clear');
+      await until(() => txt().includes('Nothing yet'), 'cleared');
+      eq((await (await api('/api/activity')).json()).items.length, 0, 'cleared on the toy too');
+    });
     test('launcher: only the app files are offered', async () => {
       for (const path of ['/spirit/spirit.py', '/spirit/spirit-settings.json', '/spirit/kit/spirit_addon.py', '/spirit/tools/dev_server.py', '/spirit/.gitignore', '/spirit/js/../spirit.py']) {
         eq((await fetch(path)).status, 404, path);
@@ -775,14 +817,14 @@ function toyTests(addon, settings, auth) {
     if (!window.isSecureContext || !new URLSearchParams(location.search).get('hold')) return; // the offline worker needs real time
     const reg = await navigator.serviceWorker.register('../sw.js');
     await until(() => reg.active?.state === 'activated', 'offline worker', 10000).catch((e) => { throw new Error(`${e.message} (installing=${reg.installing?.state} waiting=${reg.waiting?.state} active=${reg.active?.state})`); });
-    const cache = await caches.open('spirit-v5');
+    const cache = await caches.open('spirit-v6');
     const keys = (await cache.keys()).map((r) => new URL(r.url).pathname);
     for (const f of ['index.html', 'app.css', 'js/app.js', 'js/core.js', 'js/kits.js', 'js/icons.js', 'fonts/SpaceGrotesk-Bold.ttf', 'icons/icon-192.png']) {
       ok(keys.some((k) => k.endsWith('/' + f)), 'not saved for offline: ' + f);
     }
     ok(!keys.some((k) => k.includes('openapi') || k.includes('talk')), 'toy answers must not be cached');
     await reg.unregister();
-    await caches.delete('spirit-v5');
+    await caches.delete('spirit-v6');
   });
 }
 

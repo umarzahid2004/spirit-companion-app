@@ -14,4 +14,5 @@ class Llama:
             tag = "story"
         else:
             tag = "custom " + system[:24]
-        return {"choices": [{"message": {"content": f"[{tag}] You said: {user}"}}]}
+        rules = system.split("Always follow these rules: ", 1)[1] if "Always follow these rules: " in system else ""
+        return {"choices": [{"message": {"content": f"[{tag}] You said: {user}" + (f" [rules: {rules}]" if rules else "")}}]}

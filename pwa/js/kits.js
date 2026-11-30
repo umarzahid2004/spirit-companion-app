@@ -1,7 +1,7 @@
 // Two ways to reach a toy:
 //   HttpKit  - the AI-Toy-FYP server (FastAPI): POST /talk, plus optional /api/* add-on
 //   DemoKit  - a pretend toy that lives in the browser, for trying every screen
-import { humanCondition, isPrivateHost, actionLabel } from './core.js';
+import { isPrivateHost } from './core.js';
 
 export class KitError extends Error {}
 
@@ -32,7 +32,7 @@ export class HttpKit {
     this.id = o.id || o.base;
     this.name = o.name || 'Toy';
     this.demo = false;
-    this.caps = { voice: true, text: false, memory: false, rules: false, why: false, settings: false, auth: false };
+    this.caps = { voice: true, text: false, memory: false, why: false, settings: false, auth: false, activity: false };
     this.token = o.token || '';
     this.user = null;
     this.onSignedOut = o.onSignedOut || (() => {});
@@ -92,6 +92,7 @@ export class HttpKit {
     this.caps.memory = !!paths['/api/memory'];
     this.caps.settings = !!paths['/api/settings'];
     this.caps.auth = !!paths['/api/auth'];
+    this.caps.activity = !!paths['/api/activity'];
     this.title = doc?.info?.title || '';
     return this;
   }
@@ -225,6 +226,17 @@ export class HttpKit {
     return this._json('DELETE', 'api/users/' + encodeURIComponent(name));
   }
 
+  /** Every chat with the toy, from any phone or the toy's own page. Needs spirit.py. */
+  async activity() {
+    if (!this.caps.activity) return null;
+    const data = await this._json('GET', 'api/activity');
+    return Array.isArray(data?.items) ? data.items : [];
+  }
+
+  clearActivity() {
+    return this._json('DELETE', 'api/activity');
+  }
+
   async memory() {
     if (!this.caps.memory) return null;
     const res = await this._request('api/memory');
@@ -246,24 +258,14 @@ export class DemoKit {
     this.id = 'demo';
     this.name = 'Demo toy';
     this.demo = true;
-    this.caps = { voice: true, text: true, memory: true, rules: true, why: true, settings: false };
+    this.caps = { voice: true, text: true, memory: true, why: true, settings: false };
     this.onEvent = o.onEvent || (() => {});
     this.speed = o.speed ?? 1;
-    this.sensors = { temp: 27.6, motion: true, online: true, history: [24.8, 25.0, 25.1, 25.4, 25.3, 25.8, 26.2, 26.1, 26.6, 27.0, 26.9, 27.3, 27.2, 27.6] };
-    this.rules = [
-      { id: 'r1', condition: 'temp > 30', action: 'SPEAK_MESSAGE', enabled: true, lastRun: null },
-      { id: 'r2', condition: 'motion detected', action: 'SEND_ALERT', enabled: false, lastRun: null },
-    ];
     this.facts = { child_name: 'Sam', child_age: '8', toy_name: 'Spirit', favorite_thing: 'dinosaurs' };
-    this._n = 2;
-    this._tick = 0;
-    this._timer = null;
   }
 
   async connect() {
     await wait(500 * this.speed);
-    this.onEvent({ type: 'log', kind: 'settings', msg: 'Toy started' });
-    this._timer = setInterval(() => this.step(), 3000);
     return this;
   }
 
@@ -271,54 +273,19 @@ export class DemoKit {
     return true;
   }
 
-  disconnect() {
-    clearInterval(this._timer);
-    this._timer = null;
-  }
-
-  /** One sensor reading. Public so tests can drive time themselves. */
-  step(temp) {
-    this._tick += 1;
-    const s = this.sensors;
-    const next = temp ?? Math.round((s.temp + (this._tick % 5 === 0 ? -0.3 : 0.2)) * 10) / 10;
-    s.temp = Math.min(34, Math.max(16, next));
-    s.history = [...s.history.slice(-19), s.temp];
-    if (this._tick % 4 === 0) {
-      s.motion = !s.motion;
-      if (s.motion) this.onEvent({ type: 'log', kind: 'sensors', msg: 'Movement detected' });
-    }
-    for (const r of this.rules) {
-      if (!r.enabled) continue;
-      const hit = this._matches(r.condition);
-      if (hit && !r._was) {
-        r.lastRun = Date.now();
-        this.onEvent({ type: 'log', kind: 'rules', msg: `Rule ran: ${humanCondition(r.condition)}, ${actionLabel(r.action)}` });
-      }
-      r._was = hit;
-    }
-    this.onEvent({ type: 'sensors' });
-  }
-
-  _matches(condition) {
-    const m = /^temp\s*(>|<)\s*(\d+(?:\.\d+)?)$/.exec(condition);
-    if (m) return m[1] === '>' ? this.sensors.temp > +m[2] : this.sensors.temp < +m[2];
-    return condition.startsWith('motion') && this.sensors.motion;
-  }
+  disconnect() {}
 
   _reply(text, mode) {
     const t = text.toLowerCase();
-    const s = this.sensors;
-    if (/hot|warm|cold|temperature/.test(t)) {
-      return { reply: `It is ${s.temp.toFixed(1)} degrees in here. ${s.temp >= 26 ? 'That is a little warm.' : 'That feels nice and comfy.'}`, why: [['sensor', `${s.temp.toFixed(1)}°, ${s.motion ? 'someone nearby' : 'no movement'}`], ['face', 'Short reply, in character'], ['bolt', 'Speak']] };
-    }
     if (mode === 'story_teller' || /story/.test(t)) return { reply: STORY, why: [['face', 'Story mode'], ['bolt', 'Speak']] };
     if (/\b(hi|hello|hey)\b/.test(t)) return { reply: `Hello${this.facts.child_name ? ', ' + this.facts.child_name : ''}! What shall we do today?`, why: [['face', 'Friendly greeting'], ['bolt', 'Speak']] };
+    if (/sky/.test(t)) return { reply: 'Sunlight is made of many colours, and the air scatters the blue the most. So the sky looks blue!', why: [['face', 'Short reply, in character'], ['bolt', 'Speak']] };
     return { reply: 'That is a good question. Let us find out together!', why: [['face', 'Short reply, in character'], ['bolt', 'Speak']] };
   }
 
   async talk(_wav, mode) {
     await wait(1200 * this.speed);
-    const heard = mode === 'story_teller' ? 'Tell me a story' : 'Is it hot in here?';
+    const heard = mode === 'story_teller' ? 'Tell me a story' : 'Why is the sky blue?';
     return { heard, ...this._reply(heard, mode), audio: null };
   }
 
@@ -334,25 +301,5 @@ export class DemoKit {
   async forget() {
     for (const k of Object.keys(this.facts)) this.facts[k] = '';
     return { ...this.facts };
-  }
-
-  addRule(condition, action) {
-    if (!actionLabel(action)) throw new KitError('The toy cannot do that action.');
-    this._n += 1;
-    const rule = { id: 'r' + this._n, condition, action, enabled: true, lastRun: null };
-    this.rules = [...this.rules, rule];
-    this.onEvent({ type: 'log', kind: 'rules', msg: `Rule added: ${humanCondition(condition)}` });
-    return rule;
-  }
-
-  setRule(id, enabled) {
-    const r = this.rules.find((x) => x.id === id);
-    if (r) r.enabled = enabled;
-  }
-
-  removeRule(id) {
-    const r = this.rules.find((x) => x.id === id);
-    this.rules = this.rules.filter((x) => x.id !== id);
-    if (r) this.onEvent({ type: 'log', kind: 'rules', msg: `Rule removed: ${humanCondition(r.condition)}` });
   }
 }

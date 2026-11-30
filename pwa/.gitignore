@@ -3,3 +3,4 @@ __pycache__/
 spirit-settings.json
 .cert/
 spirit-users.json
+spirit-activity.json

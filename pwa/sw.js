@@ -1,6 +1,6 @@
 // Keeps the app's own files on the phone so it opens with no internet.
 // Talking to the toy (POST /talk, /api/*, /openapi.json) is never cached.
-const VERSION = 'spirit-v5';
+const VERSION = 'spirit-v6';
 const SHELL = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
   'js/app.js', 'js/core.js', 'js/kits.js', 'js/icons.js',

@@ -24,8 +24,8 @@ children. It runs on the toy's own computer over home Wi-Fi. Nothing goes online
 
 - **Talk or type** to the toy and hear its answers.
 - **Pick a personality**, or write your own in plain English.
-- **Set rules**, for example "speak up when the room gets too warm".
-- **See activity**: every chat and change, with the time.
+- **Set rules**: ready-made ones like "No bad words" and "No grown-up topics", or your own.
+- **See activity**: every spoken and typed chat with the reply, and every change, with the time.
 - **Sign in** with a name and password.
 
 Works in any browser, on a phone or a computer, and can be added to a phone's

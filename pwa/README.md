@@ -16,7 +16,7 @@ phone over the home Wi-Fi, so the app and the toy always sit at the same address
 python3 tools/dev_server.py        # then open http://localhost:8080/
 ```
 
-Tap **Try the demo**. Every screen works against a pretend toy in the browser.
+Open http://localhost:8080/?demo=1 and every screen works against a pretend toy in the browser.
 
 ## Use it with the real toy server
 
@@ -33,7 +33,7 @@ tools/copy_app.sh /path/to/AI-Toy-FYP/static     # replaces its index.html
 cd /path/to/AI-Toy-FYP && python src/server.py   # open http://localhost:8000
 ```
 
-Either way the app finds the toy by itself and shows it as **This toy**.
+Either way the app finds the toy by itself. There is only ever one toy; tap the pencil next to its name to rename it.
 
 ### What works with the server as it is
 
@@ -41,9 +41,9 @@ Either way the app finds the toy by itself and shows it as **This toy**.
 |---|---|---|
 | Chat | Hold to talk, hear the answer, see both texts | `POST /talk` |
 | Personality | Companion, Storyteller, two more presets, or your own words | sent in the `mode` field of every `/talk` |
-| Activity | What was heard, changes, problems (kept on the phone) | recorded by the app |
+| Activity | Spoken and typed chats with replies, changes, problems (kept on the phone) | recorded by the app |
 | Home | Connect, reconnect, lost-link notice within 8 s | polls `/openapi.json` |
-| Rules | "This toy has no sensors yet" | the server has no sensors or rules |
+| Rules | Can be set, but the toy only follows them when started with `spirit.py` | rules are added to the personality by `spirit.py` |
 
 ### What `spirit.py` adds
 
@@ -51,6 +51,8 @@ Either way the app finds the toy by itself and shows it as **This toy**.
 |---|---|
 | Typed chat, "Remembers" list | `kit/spirit_addon.py` (`/api/chat`, `/api/memory`) |
 | Settings saved for every phone, Toy brain | `/api/settings`, kept in `spirit-settings.json` |
+| Rules added to every personality (spoken and typed) | `/api/settings` (`rules`), applied to the model |
+| Activity from every phone and the toy's own page | `/api/activity`, kept in `spirit-activity.json` |
 | Accounts: sign-in, admin and member roles | `kit/spirit_auth.py` (`/api/auth`, `/api/users`), kept in `spirit-users.json` |
 | https for phone microphones | `--https` (home-made certificate in `.cert/`) |
 
@@ -120,21 +122,21 @@ tools/                       dev server, test runners, stand-in AI libraries
 
 | ID | Where |
 |---|---|
-| UI-01, SCR-01, UC-01 | Home: this toy, saved toys, demo, add by address |
+| UI-01, SCR-01, UC-01 | Home: one toy, rename it, add or change it by address |
 | UI-02, SCR-02, FR-02, UC-02 | Personality: presets, plain English, 500-character cap |
 | FR-03 | New personality applies from the next turn, no restart |
 | UI-03, FR-10 | Status chip only when not connected; mascot shows asleep, connecting, ready, listening, thinking, speaking |
 | UI-04, SCR-05, FR-11, UC-04 | Activity with filters and empty states |
 | UI-05 | Message bar for every success and failure |
 | SCR-04, UC-03, UC-05 | Chat: voice and typed turns, "Why" (demo), answer time |
-| SCR-03 | Rules: demo toy only until the real toy has sensors |
+| SCR-03 | Rules: six ready-made rules and your own, sent to the toy's model |
 | NFR-08 | No outside requests: fonts and icons are in the folder (checked by a test) |
 | NFR-11, RSK-04 | Lost link shown within 8 s, reconnects by itself (checked by a test) |
 | BR-02, SEC-01 | Authorised users only: sign-in with name and password; admin and member roles; setup code for the first account (needs `spirit.py`) |
 | Ch 4.6.1 | `js/core.js`, checked again by the add-on |
 
-Not covered yet, because the toy server does not have them: sensor rules on the
-real toy (BR-04), the toy's own activity log.
+Not covered: sensor rules (BR-04). Temperature and movement were taken out on request.
+The toy's own activity log needs `spirit.py`.
 
 ## Fonts
 

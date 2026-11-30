@@ -38,7 +38,7 @@ const tone = () => new Float32Array(16000).map((_, i) => 0.4 * Math.sin(i * 0.2)
 const down = () => el('talk-button').dispatchEvent(new (W().PointerEvent)('pointerdown', { bubbles: true, cancelable: true }));
 async function chatted() {
   await load('demo=1&tab=chat');
-  type('chat-field', 'Is it hot in here?');
+  type('chat-field', 'Why is the sky blue?');
   click('chat-send');
   await idle();
 }
@@ -64,30 +64,27 @@ const SHOTS = {
   // --- demo toy
   'home-first-run': () => load(),
   'add-a-toy': async () => { await load(); click('add-toy'); type('toy-address', '192.168.1.50'); },
-  'add-a-toy-error-and-options': async () => { await load(); click('add-toy'); click(byText('#sheet button', 'More options')); type('toy-address', '192.168'); click('connect-toy'); },
-  'home-could-not-connect': async () => { await load(); click('try-demo'); await until(() => H().S.phase === 'on'); click(byText('button', 'Disconnect')); click('add-toy'); type('toy-address', location.host + '/x'); click('connect-toy'); await until(() => D().querySelector('.snack')); click('scrim'); },
-  'home-connecting': async () => { await load(); H().S.phase = 'connecting'; H().S.target = { id: 'demo', name: 'Demo toy' }; H().S.toys = [{ id: 'x', name: 'Bedroom toy', base: 'http://192.168.1.50:8000/' }]; H().render(); },
-  'home-connected': async () => { await load('demo=1'); H().S.toys = [{ id: 'x', name: 'Bedroom toy', base: 'http://192.168.1.50:8000/' }]; await until(() => el('memory')); H().render(); },
+  'add-a-toy-error-and-options': async () => { await load(); click('add-toy'); type('toy-address', '192.168'); click('connect-toy'); },
+  'home-could-not-connect': async () => { await load(); click('add-toy'); type('toy-address', location.host + '/x'); click('connect-toy'); await until(() => D().querySelector('.snack')); click('scrim'); },
+  'home-connecting': async () => { await load(); H().S.phase = 'connecting'; H().S.toys = [{ id: 'x', name: 'Spirit', base: 'http://192.168.1.50:8000/' }]; H().S.target = H().S.toys[0]; H().render(); },
+  'home-connected': async () => { await load('demo=1'); await until(() => el('memory')); H().render(); },
+  'home-rename': async () => { await load('demo=1'); click('rename-toy'); type('rename-field', 'Teddy'); },
   'home-forget-confirm': async () => { await load('demo=1'); await until(() => el('forget')); click('forget'); },
   personality: () => load('demo=1&tab=personality'),
   'personality-preset-picked': async () => { await load('demo=1&tab=personality'); byText('.preset .t', 'Science Tutor').closest('.preset').click(); },
   'personality-own-words': async () => { await load('demo=1&tab=personality'); type('instruction-field', 'You are a gentle pirate who loves the sea; teach one new word in every answer.'); },
   'personality-near-limit': async () => { await load('demo=1&tab=personality'); type('instruction-field', 'You are a warm storyteller for a young child. Tell short, gentle stories with simple words. '.repeat(6).slice(0, 478)); },
   'personality-changed': async () => { await load('demo=1&tab=personality'); byText('.preset .t', 'Storyteller').closest('.preset').click(); click('use-personality'); },
-  rules: async () => { await load('demo=1&tab=rules'); H().S.kit.step(28.4); },
-  'rules-hot': async () => { await load('demo=1&tab=rules'); H().S.kit.step(30.6); },
-  'rules-none-yet': async () => { await load('demo=1&tab=rules'); H().S.kit.rules = []; H().render(); },
-  'rule-new': async () => { await load('demo=1&tab=rules'); click('open-add-rule'); },
-  'rule-new-movement': async () => { await load('demo=1&tab=rules'); click('open-add-rule'); click('trigger-movement'); click(byText('.chip', 'Alert')); },
-  'rule-details': async () => { await load('demo=1&tab=rules'); click(D().querySelector('[data-rule=r1] .rulebtn')); },
-  'rule-added': async () => { await load('demo=1&tab=rules'); click('open-add-rule'); click('trigger-colder'); click('add-rule'); },
+  rules: () => load('demo=1&tab=rules'),
+  'rule-new': async () => { await load('demo=1&tab=rules'); click('open-add-rule'); type('rule-text', 'Never talk about scary films.'); },
+  'rule-added': async () => { await load('demo=1&tab=rules'); click('open-add-rule'); type('rule-text', 'Never talk about scary films.'); click('save-rule'); },
   'chat-empty': () => load('demo=1&tab=chat'),
   'chat-listening': async () => { await load('demo=1&tab=chat'); down(); },
   'chat-thinking': async () => { await load('demo=1&tab=chat'); type('chat-field', 'Tell me a story'); H().S.kit.speed = 50; click('chat-send'); await sleep(300); },
   'chat-reply': chatted,
   'chat-why-open': async () => { await chatted(); click(D().querySelector('.why')); },
   'chat-typing': async () => { await chatted(); type('chat-field', 'Tell me a story'); },
-  activity: async () => { await chatted(); H().S.kit.step(31); click('tab-personality'); byText('.preset .t', 'Storyteller').closest('.preset').click(); click('use-personality'); click('tab-activity'); H().S.snack = null; H().render(); },
+  activity: async () => { await chatted(); click('tab-personality'); byText('.preset .t', 'Storyteller').closest('.preset').click(); click('use-personality'); click('tab-activity'); H().S.snack = null; H().render(); },
   'activity-filtered': async () => { await chatted(); click('tab-activity'); click('filter-Voice'); },
   'activity-clear-confirm': async () => { await chatted(); click('tab-activity'); click('clear-activity'); },
   'activity-empty': async () => { await load('tab=activity'); },
@@ -120,7 +117,7 @@ const SHOTS = {
   'toy-chat-did-not-catch': async () => { await load('tab=chat'); H().fakeSamples = tone().slice(0, 6000); await until(() => el('talk-button') && !el('talk-button').disabled); el('talk-button').click(); el('talk-button').click(); await until(() => D().querySelector('.snack')); },
   'toy-mic-blocked': async () => { await load('tab=chat'); H().blockMic = true; H().render(); },
   'toy-mic-blocked-why': async () => { await load('tab=chat'); H().blockMic = true; H().render(); click('mic-help'); },
-  'toy-rules-no-sensors': () => load('tab=rules'),
+  'toy-rules': () => load('tab=rules'),
   'toy-reconnecting': async () => { await load(); H().S.kit.ping = async () => false; H().S.phase = 're'; H().render(); },
   'toy-activity': async () => { await spoken(); click('talk-button'); click('tab-activity'); },
   'toy-home-remembers': async () => { await spoken(); click('talk-button'); await load(); await until(() => el('memory'), 3000); },

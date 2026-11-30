@@ -12,6 +12,8 @@ and adds to it, in memory:
   - typed chat and memory (kit/spirit_addon.py)
   - /api/settings, so the Settings screen is saved here for every phone
   - accounts (kit/spirit_auth.py): people sign in; only admins change settings
+  - rules from the Rules screen, added to every personality
+  - /api/activity: every spoken and typed chat, from any phone, kept in spirit-activity.json
 
 The first time, the app asks you to create the admin account. Accounts are kept
 in spirit-users.json. Forgot the admin password?  python spirit.py --reset-users
@@ -20,6 +22,7 @@ Choices are remembered in spirit-settings.json next to this file. That file can
 also be edited by hand; the Settings screen in the app writes the "app" part.
 """
 import argparse
+import contextvars
 import ipaddress
 import json
 import os
@@ -33,13 +36,26 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SETTINGS_FILE = Path(os.environ.get("SPIRIT_SETTINGS") or HERE / "spirit-settings.json")
 USERS_FILE = Path(os.environ.get("SPIRIT_USERS") or HERE / "spirit-users.json")
+ACTIVITY_FILE = Path(os.environ.get("SPIRIT_ACTIVITY") or HERE / "spirit-activity.json")
+MAX_ACTIVITY = 300
 APP_FILES = ["index.html", "app.css", "sw.js", "manifest.webmanifest"]
 APP_FOLDERS = ["js", "fonts", "icons"]
 ACCENTS = ["ember", "ocean", "forest", "plum", "slate"]
 RECORD_SECONDS = [10, 20, 30, 60]
+# Same ids and words as RULE_PRESETS in js/core.js.
+RULE_PRESETS = [
+    ("clean", "Never use swear words, rude words or insults."),
+    ("adult", "Never talk about grown-up (18+) topics such as sex, drugs, alcohol or gambling. If asked, say that is a question for a grown-up."),
+    ("scary", "Do not describe violence, weapons, injuries or frightening things."),
+    ("private", "Never ask for the child's address, school, phone number or passwords."),
+    ("danger", "Never suggest anything dangerous, such as fire, medicine, sharp objects or going somewhere alone. Tell the child to ask a grown-up."),
+    ("kind", "Always be kind and polite. Never tease, shame or argue with the child."),
+]
+DEFAULT_RULES_ON = ("clean", "adult")
 DEFAULT_APP = {
-    "toyName": "Spirit", "accent": "ember", "playAnswers": True, "maxSeconds": 30,
-    "showRules": True, "presets": [], "brain": {"companion": "", "story": "", "turns": 0},
+    "toyName": "Spirit", "accent": "ember", "playAnswers": True, "maxSeconds": 30, "presets": [],
+    "rules": [{"id": rid, "text": text, "on": rid in DEFAULT_RULES_ON} for rid, text in RULE_PRESETS],
+    "brain": {"companion": "", "story": "", "turns": 0},
 }
 DEFAULT_SERVER = {"repo": "", "port": 8000, "https": False, "addon": True, "open_browser": True}
 
@@ -66,6 +82,17 @@ def clean_app(raw):
         pid, name, text = _text(item.get("id"), 40), _text(item.get("name"), 30).strip(), _text(item.get("text"), 500).strip()
         if pid[:1] == "c" and pid.isalnum() and pid.islower() and name and text:
             presets.append({"id": pid, "name": name, "text": text})
+    given = [r for r in raw.get("rules") if isinstance(r, dict)] if isinstance(raw.get("rules"), list) else []
+    rules = []
+    for rid, text in RULE_PRESETS:
+        was = next((r for r in given if r.get("id") == rid), {})
+        rules.append({"id": rid, "text": text, "on": was["on"] if isinstance(was.get("on"), bool) else rid in DEFAULT_RULES_ON})
+    own = []
+    for item in given:
+        rid, text = _text(item.get("id"), 40), " ".join(_text(item.get("text"), 200).split())
+        if rid[:1] == "c" and rid.isalnum() and rid.islower() and rid not in dict(RULE_PRESETS) and text:
+            own.append({"id": rid, "text": text, "on": item.get("on") is not False})
+    rules += own[:8]
     brain = raw.get("brain") if isinstance(raw.get("brain"), dict) else {}
     turns = brain.get("turns")
     return {
@@ -73,14 +100,21 @@ def clean_app(raw):
         "accent": raw.get("accent") if raw.get("accent") in ACCENTS else DEFAULT_APP["accent"],
         "playAnswers": raw.get("playAnswers") if isinstance(raw.get("playAnswers"), bool) else True,
         "maxSeconds": raw.get("maxSeconds") if raw.get("maxSeconds") in RECORD_SECONDS and not isinstance(raw.get("maxSeconds"), bool) else 30,
-        "showRules": raw.get("showRules") if isinstance(raw.get("showRules"), bool) else True,
         "presets": presets[:8],
+        "rules": rules,
         "brain": {
             "companion": _text(brain.get("companion"), 1000),
             "story": _text(brain.get("story"), 1000),
             "turns": turns if isinstance(turns, int) and not isinstance(turns, bool) and 0 <= turns <= 5 else 0,
         },
     }
+
+
+def rules_text(app_settings):
+    """Same as rulesText() in js/core.js."""
+    on = [r["text"].strip() for r in app_settings.get("rules", []) if r.get("on")]
+    on = [t if t[-1:] in ".!" else t + "." for t in on if t]
+    return ("Always follow these rules: " + " ".join(on)) if on else ""
 
 
 def load_settings():
@@ -104,6 +138,48 @@ def save_settings(settings):
         tmp = SETTINGS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.replace(tmp, SETTINGS_FILE)
+
+
+# ------------------------------------------------------------------ activity
+
+class Activity:
+    """Every chat with the toy, newest first, kept in a small JSON file."""
+
+    def __init__(self, file):
+        self.file = file
+        self.lock = threading.Lock()
+        self.items = []
+        try:
+            data = json.loads(file.read_text(encoding="utf-8"))
+            self.items = [e for e in data if isinstance(e, dict)][:MAX_ACTIVITY] if isinstance(data, list) else []
+        except (OSError, ValueError):
+            pass
+
+    def _save(self):
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.items, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.file)
+
+    def add(self, kind, heard, reply, who=""):
+        import time
+        entry = {"t": int(time.time() * 1000), "kind": kind,
+                 "msg": f'{"Heard" if kind == "voice" else "Typed"} "{heard[:300]}"', "sub": f'Replied "{reply[:300]}"'}
+        if who:
+            entry["who"] = who
+        with self.lock:
+            self.items = [entry] + self.items[:MAX_ACTIVITY - 1]
+            try:
+                self._save()
+            except OSError:
+                pass
+
+    def clear(self):
+        with self.lock:
+            self.items = []
+            try:
+                self._save()
+            except OSError:
+                pass
 
 
 # ------------------------------------------------------------------ finding the toy project
@@ -239,20 +315,52 @@ def attach(app, app_state, settings, dev=False):
         install(app, app_state)
 
     original = {}
+    activity = Activity(ACTIVITY_FILE)
+    channel = contextvars.ContextVar("spirit_channel", default=("voice", ""))
+
+    def with_rules(prompt):
+        extra = rules_text(settings["app"])
+        return f"{prompt.strip()} {extra}".strip() if extra else prompt
+
+    def wrap(brain):
+        """Adds the rules to custom personalities, and records every chat."""
+        set_persona, infer = brain.set_persona, brain.infer
+        custom = {"text": ""}
+
+        def set_persona_with_rules(prompt_or_preset, clear_history=True):
+            result = set_persona(prompt_or_preset, clear_history)
+            if brain.mode == "custom":
+                custom["text"] = brain.system_prompt
+                brain.system_prompt = with_rules(brain.system_prompt)
+            return brain.system_prompt if brain.mode == "custom" else result
+
+        def infer_and_record(text, *args, **kwargs):
+            reply = infer(text, *args, **kwargs)
+            if text and text.strip():
+                kind, who = channel.get()
+                activity.add(kind, text.strip(), reply or "I'm not sure what to say.", who)
+            return reply
+
+        brain.set_persona = set_persona_with_rules
+        brain.infer = infer_and_record
+        brain._spirit_custom = custom
 
     def apply_brain():
-        """Puts the Settings screen's "Toy brain" choices into the running model."""
+        """Puts the Settings screen's "Toy brain" choices and the rules into the running model."""
         brain = app_state.get("brain")
         if brain is None or not hasattr(brain, "presets"):
             return
         if not original:
             original.update(companion=brain.presets.get("companion", ""), story=brain.presets.get("story_teller", ""),
                             turns=getattr(brain, "max_history_turns", 0))
+            wrap(brain)
         chosen = settings["app"]["brain"]
-        brain.presets["companion"] = chosen["companion"].strip() or original["companion"]
-        brain.presets["story_teller"] = chosen["story"].strip() or original["story"]
+        brain.presets["companion"] = with_rules(chosen["companion"].strip() or original["companion"])
+        brain.presets["story_teller"] = with_rules(chosen["story"].strip() or original["story"])
         if getattr(brain, "mode", None) in brain.presets:
             brain.system_prompt = brain.presets[brain.mode]
+        elif getattr(brain, "mode", None) == "custom" and brain._spirit_custom["text"]:
+            brain.system_prompt = with_rules(brain._spirit_custom["text"])
         brain.max_history_turns = chosen["turns"]
 
     applied = {"done": False}
@@ -262,7 +370,19 @@ def attach(app, app_state, settings, dev=False):
         if not applied["done"] and app_state.get("brain") is not None:
             applied["done"] = True
             apply_brain()
+        # Tells the activity log how this chat arrived, and who sent it.
+        user = getattr(request.state, "user", None) or {}
+        channel.set(("chat" if request.url.path == "/api/chat" else "voice", user.get("name", "")))
         return await call_next(request)
+
+    @app.get("/api/activity")
+    def read_activity():
+        return {"items": activity.items}
+
+    @app.delete("/api/activity")
+    def clear_activity():
+        activity.clear()
+        return {"items": []}
 
     @app.get("/api/settings")
     def read_settings():

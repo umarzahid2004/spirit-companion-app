@@ -1,8 +1,9 @@
 import {
-  MAX_INSTRUCTION, sanitizeInstruction, unsafeCharCount, validateInstruction, humanCondition,
-  ACTIONS, actionLabel, PRESETS, DEFAULT_PERSONA, personaMode, personaName, samePersona,
-  parseToyAddress, downsample, encodeWav, mergeChunks, esc, clock, tempBadge,
+  MAX_INSTRUCTION, sanitizeInstruction, unsafeCharCount, validateInstruction,
+  PRESETS, DEFAULT_PERSONA, personaMode, personaName, samePersona,
+  parseToyAddress, downsample, encodeWav, mergeChunks, esc, clock,
   ACCENTS, RECORD_SECONDS, MAX_CUSTOM_PRESETS, MAX_BRAIN_TEXT, DEFAULT_SETTINGS, cleanSettings,
+  RULE_PRESETS, MAX_RULE, MAX_CUSTOM_RULES,
 } from './core.js';
 import { HttpKit, DemoKit } from './kits.js';
 import { icon, mascot } from './icons.js';
@@ -51,7 +52,8 @@ const TABS = [
   ['chat', 'Chat', 'Chat', 'chat'],
   ['activity', 'Activity', 'Activity', 'activity'],
 ];
-const KINDS = [['voice', 'Voice', 'mic', 'accent'], ['rules', 'Rules', 'rules', 'warn'], ['sensors', 'Sensors', 'sensor', 'info'], ['alerts', 'Alerts', 'warn', 'bad'], ['settings', 'Settings', 'check', 'good']];
+const KINDS = [['voice', 'Voice', 'mic', 'accent'], ['chat', 'Typed', 'keyboard', 'info'], ['rules', 'Rules', 'rules', 'warn'], ['alerts', 'Alerts', 'warn', 'bad'], ['settings', 'Settings', 'check', 'good']];
+// The pretend toy is only for tests and screenshots now: open the app with ?demo=1.
 const DEMO = { id: 'demo', name: 'Demo toy', demo: true };
 const TALK_WORD = { idle: 'Ready', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' };
 const FACTS = [['child_name', 'Child'], ['child_age', 'Age'], ['toy_name', 'Toy name'], ['favorite_thing', 'Favourite']];
@@ -62,12 +64,11 @@ const IDEAS = [
   ['Maths coach', 'You are a cheerful maths coach for a young child. Use small numbers, give one tiny puzzle at a time, and praise every try.'],
   ['Animal expert', 'You are an animal expert talking to a young child. Share one amazing animal fact at a time and ask what animal they like.'],
 ];
-const QUICK_RULES = [['temp < 18', 'SEND_ALERT'], ['temp > 28', 'PLAY_SOUND'], ['motion detected', 'LOG_ONLY'], ['temp > 30', 'SPEAK_MESSAGE']];
 const FEATURES = [
   ['chat', 'Talk and type', 'Hold the button to talk, or write a message'],
   ['face', 'Pick a personality', 'Storyteller, tutor, or your own words'],
-  ['rules', 'Set room rules', 'The toy speaks up when the room gets too warm'],
-  ['activity', 'See what happened', 'Every chat and change, with the time'],
+  ['rules', 'Set rules', 'No bad words, no grown-up topics, or your own'],
+  ['activity', 'See what happened', 'Every spoken and typed chat, with the time'],
 ];
 
 const S = {
@@ -85,6 +86,7 @@ const S = {
   chatText: '',
   lastMs: null,
   log: store.get('log', []),
+  remote: [], // chats the toy itself recorded (toys started with spirit.py)
   filter: 'all',
   memory: null,
   sheet: null,
@@ -100,7 +102,9 @@ const editFromCfg = () => {
   S.edit = { toyName: cfg.toyName, companion: cfg.brain.companion, story: cfg.brain.story };
 };
 editFromCfg();
-const tabs = () => TABS.filter((t) => t[0] !== 'rules' || cfg.showRules);
+const tabs = () => TABS;
+// The one toy: the toy serving this page, or else the one added by address.
+const theToy = () => S.local || S.toys[0] || null;
 
 const connected = () => S.phase === 'on' || S.phase === 're';
 // Toys started with spirit.py have accounts; only admins change shared things.
@@ -136,9 +140,25 @@ function snack(msg, err = false) {
   render();
 }
 
-function log(kind, msg) {
-  S.log = [{ t: Date.now(), kind, msg }, ...S.log].slice(0, 200);
-  if (S.kit && !S.kit.demo) store.set('log', S.log);
+function log(kind, msg, sub = '') {
+  S.log = [{ t: Date.now(), kind, msg, ...(sub ? { sub } : {}) }, ...S.log].slice(0, 200);
+  if (!S.kit?.demo) store.set('log', S.log);
+}
+
+// What this phone saw, plus every chat the toy recorded, newest first.
+const feed = () => (S.remote.length ? [...S.log, ...S.remote].sort((a, b) => b.t - a.t) : S.log);
+
+async function refreshActivity() {
+  const kit = S.kit;
+  if (!kit?.caps.activity) return;
+  try {
+    const items = await kit.activity();
+    if (S.kit !== kit) return;
+    S.remote = items
+      .filter((e) => e && Number.isFinite(e.t) && ['voice', 'chat'].includes(e.kind))
+      .map((e) => ({ t: e.t, kind: e.kind, msg: String(e.msg || ''), sub: String(e.sub || ''), who: String(e.who || '') }));
+    render();
+  } catch { /* the list just stays as it was */ }
 }
 
 let saveTimer = 0;
@@ -249,8 +269,9 @@ function enter(kit, entry) {
   if (!kit.demo) S.log = store.get('log', []);
   S.filter = 'all';
   store.set('last', entry.id);
-  log('settings', `Connected to ${kit.name}`);
+  log('settings', `Connected to ${cfg.toyName}`);
   render();
+  refreshActivity();
   refreshMemory();
   loadToySettings();
   loadPeople();
@@ -280,6 +301,7 @@ function disconnect(byUser) {
   S.target = null;
   S.talk = 'idle';
   S.memory = null;
+  S.remote = [];
   S.turns = [];
   S.lastMs = null;
   if (wasDemo) S.log = store.get('log', []);
@@ -300,6 +322,7 @@ async function refreshMemory() {
 setInterval(async () => {
   const kit = S.kit;
   if (!kit || kit.demo || !connected() || S.talk !== 'idle' || document.hidden) return;
+  if (S.tab === 'activity' || S.tab === 'home') refreshActivity();
   const ok = await kit.ping();
   if (S.kit !== kit || S.talk !== 'idle') return;
   if (!ok && S.phase === 'on') {
@@ -466,7 +489,9 @@ async function runTurn(call, { voice = false, text = '' }) {
     a.pending = false;
     S.lastMs = performance.now() - t0;
     S.stick = true;
-    log('voice', `Heard "${u.text}"`);
+    // A toy started with spirit.py records every chat itself, from any phone.
+    if (kit.caps.activity) refreshActivity();
+    else log(voice ? 'voice' : 'chat', `${voice ? 'Heard' : 'Typed'} "${u.text}"`, `Replied "${a.text}"`);
     if (r.audio && cfg.playAnswers) await play(r.audio);
     else {
       S.talk = 'idle';
@@ -499,15 +524,16 @@ const empty = (ic, msg, extra = '') => `<div class="empty">${icon(ic, 40)}<span>
 const caption = (title, trailing = '') => `<div class="cap"><span>${esc(title)}</span>${trailing}</div>`;
 
 const today = () => new Date().setHours(0, 0, 0, 0);
-const countToday = (test) => S.log.filter((e) => e.t >= today() && test(e)).length;
-const chatsToday = () => countToday((e) => e.kind === 'voice');
+const countToday = (test) => feed().filter((e) => e.t >= today() && test(e)).length;
+const chatsToday = () => countToday((e) => e.kind === 'voice' || e.kind === 'chat');
 const tile = (ic, value, label, id = '') => `<div class="tile">${icon(ic, 22)}<span class="v" ${id ? `id="${id}"` : ''}>${esc(String(value))}</span><span class="k">${esc(label)}</span></div>`;
 const evRow = (e) => {
   const k = KINDS.find((x) => x[0] === e.kind) || KINDS[4];
-  return `<div class="r ev"><span style="color:var(--${k[3]});margin-top:1px;display:flex" role="img" aria-label="${k[1]}">${icon(k[2], 22)}</span><div class="msg">${esc(e.msg)}</div><time>${clock(e.t)}</time></div>`;
+  const sub = e.sub || e.who ? `<div class="s sub">${esc(e.sub || '')}${e.who ? `${e.sub ? ' · ' : ''}${esc(e.who)}` : ''}</div>` : '';
+  return `<div class="r ev"><span style="color:var(--${k[3]});margin-top:1px;display:flex" role="img" aria-label="${k[1]}">${icon(k[2], 22)}</span><div class="msg"><div class="m1">${esc(e.msg)}</div>${sub}</div><time>${clock(e.t)}</time></div>`;
 };
 function asks() {
-  const list = ['Tell me a story', 'Why is the sky blue?', S.kit?.caps.rules ? 'Is it hot in here?' : 'What can we play?', 'Tell me a joke'];
+  const list = ['Tell me a story', 'Why is the sky blue?', 'What can we play?', 'Tell me a joke'];
   if (!S.kit?.caps.text) return `<div class="chips asks">${list.map((q) => `<span class="chip"><span>${esc(q)}</span></span>`).join('')}</div>`;
   return `<div class="chips asks">${list.map((q) => `<button class="chip" data-a="ask" data-q="${esc(q)}" ${S.talk === 'idle' ? '' : 'disabled'}><span>${esc(q)}</span></button>`).join('')}</div>`;
 }
@@ -545,7 +571,7 @@ function viewGate() {
   const g = S.gate;
   const setup = g.mode === 'setup';
   const field = (id, key, label, type, extra) => `<label class="fld on"><span>${label}</span><input id="${id}" data-in="gate:${key}" type="${type}" ${extra}></label>`;
-  return `<div class="cols one"><div><div class="hero">${mascot('ready', 112)}<h2 id="hero-headline">${setup ? 'Create the admin account' : 'Sign in'}</h2><p id="hero-detail">${setup ? 'The admin adds people and changes the settings' : esc(g.entry.name)}</p></div>
+  return `<div class="cols one"><div><div class="hero">${mascot('ready', 112)}<h2 id="hero-headline">${setup ? 'Create the admin account' : 'Sign in'}</h2><p id="hero-detail">${setup ? 'The admin adds people and changes the settings' : esc(cfg.toyName)}</p></div>
 <div class="gate">${field('gate-name', 'name', 'Name', 'text', 'maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false"')}
 ${field('gate-password', 'password', setup ? 'Password (6 or more characters)' : 'Password', 'password', `maxlength="200" autocomplete="${setup ? 'new-password' : 'current-password'}"`)}
 ${setup && !g.local ? field('gate-code', 'code', 'Setup code', 'text', 'maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX"') + '<p class="note" style="margin:-4px 0 12px;text-align:left;padding:0 4px">The code is shown in the window where the toy was started.</p>' : ''}
@@ -556,19 +582,19 @@ ${g.err ? `<div class="ferr" id="gate-error" role="alert">${esc(g.err)}</div>` :
 
 function viewHome() {
   if (S.gate) return viewGate();
-  const entries = [...(S.local ? [S.local] : []), ...S.toys, DEMO];
-  const firstRun = !S.local && !S.toys.length && S.phase === 'off';
+  const toy = theToy();
+  const firstRun = !toy && S.phase === 'off';
   let headline;
   let detail;
   if (connected()) {
-    headline = S.kit.name;
+    headline = cfg.toyName;
     detail = S.phase === 're' ? 'Reconnecting…' : TALK_WORD[S.talk];
   } else if (S.phase === 'connecting') {
-    headline = S.target.name;
+    headline = cfg.toyName;
     detail = 'Connecting…';
   } else {
     headline = firstRun ? 'No toy yet' : 'No toy connected';
-    detail = firstRun ? 'Add one to get started' : 'Pick one below';
+    detail = firstRun ? 'Add it to get started' : 'Tap Connect below';
   }
   const heroAct = connected()
     ? `<div class="heroact"><button class="btn" data-a="tab" data-tab="chat" id="hero-talk">${icon('chat')}Talk</button><button class="tonal" data-a="tab" data-tab="personality" id="hero-persona" aria-label="Personality: ${esc(personaName(S.applied, presets()))}">${icon('face')}<span class="cut">${esc(personaName(S.applied, presets()))}</span></button></div>`
@@ -576,35 +602,33 @@ function viewHome() {
   let out = `<div class="hero">${mascot(mood(), 148)}<h2 id="hero-headline">${esc(headline)}</h2><p id="hero-detail">${esc(detail)}</p>${heroAct}</div>`;
   let side = '';
   if (connected()) {
-    const s = S.kit.sensors;
-    const third = S.kit.caps.rules && s?.online ? tile('sensor', `${s.temp.toFixed(1)}°`, 'Room') : tile('check', S.phase === 'on' ? 'Good' : 'Weak', 'Link');
-    out += `<div class="tiles">${tile('chat', chatsToday(), 'Chats today')}${tile('bolt', S.lastMs != null ? `${(S.lastMs / 1000).toFixed(1)} s` : '–', 'Answer time')}${third}</div>`;
+    const link = tile('check', S.phase === 'on' ? 'Good' : 'Weak', 'Link');
+    out += `<div class="tiles">${tile('chat', chatsToday(), 'Chats today')}${tile('bolt', S.lastMs != null ? `${(S.lastMs / 1000).toFixed(1)} s` : '–', 'Answer time')}${link}</div>`;
     out += caption(S.kit.caps.text ? 'Try asking' : 'Try saying') + asks();
-    if (S.log.length) {
+    if (feed().length) {
       out += caption('Recent', `<button class="tbtn" style="margin:-12px -10px -12px 0" data-a="tab" data-tab="activity" id="see-all">See all</button>`);
-      out += `<div class="grp" id="recent">${S.log.slice(0, 3).map(evRow).join('')}</div>`;
+      out += `<div class="grp" id="recent">${feed().slice(0, 3).map(evRow).join('')}</div>`;
     }
   }
   if (firstRun) {
-    side += caption('What it does') + `<div class="grp" id="features">${FEATURES.filter((f) => f[0] !== 'rules' || cfg.showRules).map((f) => `<div class="r feat"><span class="fic">${icon(f[0], 22)}</span><div class="sp"><div class="t">${f[1]}</div><div class="s">${f[2]}</div></div></div>`).join('')}</div>`;
+    side += caption('What it does') + `<div class="grp" id="features">${FEATURES.map((f) => `<div class="r feat"><span class="fic">${icon(f[0], 22)}</span><div class="sp"><div class="t">${f[1]}</div><div class="s">${f[2]}</div></div></div>`).join('')}</div>`;
     side += `<p class="note" style="text-align:left;padding:0 4px">Private: everything stays on your home Wi-Fi. Nothing goes online.</p>`;
-    out += `<button class="btn" style="margin-top:24px" data-a="open-add-toy" id="add-toy">${icon('add')}Add a toy</button>`;
-    out += `<div style="text-align:center;margin-top:6px"><button class="tbtn" data-a="demo" id="try-demo">Try the demo</button></div>`;
-  } else {
-    const rows = entries.map((e) => {
-      const isOn = connected() && S.kit.id === e.id;
-      const isTarget = S.phase === 'connecting' && S.target.id === e.id;
-      let act;
-      if (isOn) act = `<span style="color:var(--good);display:flex">${icon('check', 22)}</span><button class="tbtn m" data-a="disconnect">Disconnect</button>`;
-      else if (isTarget) act = `<button class="tbtn" data-a="disconnect">Cancel</button>`;
-      else {
-        const del = e.base && e.id !== 'local' ? `<button class="ib" data-a="remove-toy" data-id="${esc(e.id)}" aria-label="Remove ${esc(e.name)}">${icon('trash', 22)}</button>` : '';
-        act = `${del}<button class="tbtn" data-a="connect" data-id="${esc(e.id)}" ${S.phase === 'connecting' ? 'disabled' : ''} aria-label="Connect ${esc(e.name)}">Connect</button>`;
-      }
-      return `<div class="r" data-toy="${esc(e.id)}"><div class="sp t">${esc(e.name)}</div>${act}</div>`;
-    }).join('');
-    side += caption('Toys') + `<div class="grp">${rows}</div>`;
-    side += `<button class="tonal" style="margin-top:14px" data-a="open-add-toy" id="add-toy">${icon('add')}Add a toy</button>`;
+    out += `<button class="btn" style="margin-top:24px" data-a="open-add-toy" id="add-toy">${icon('add')}Add your toy</button>`;
+  } else if (toy || S.kit?.demo) {
+    const e = toy && !S.kit?.demo ? toy : DEMO;
+    const isOn = connected() && S.kit.id === e.id;
+    const isTarget = S.phase === 'connecting' && S.target.id === e.id;
+    let act;
+    if (isOn) act = `<span style="color:var(--good);display:flex">${icon('check', 22)}</span><button class="tbtn m" data-a="disconnect">Disconnect</button>`;
+    else if (isTarget) act = `<button class="tbtn" data-a="disconnect">Cancel</button>`;
+    else act = `<button class="tbtn" data-a="connect" data-id="${esc(e.id)}" ${S.phase === 'connecting' ? 'disabled' : ''} aria-label="Connect ${esc(cfg.toyName)}">Connect</button>`;
+    const rename = isAdmin() ? `<button class="ib" data-a="open-rename" id="rename-toy" aria-label="Rename ${esc(cfg.toyName)}">${icon('edit', 22)}</button>` : '';
+    const where = e.base && e.id !== 'local' ? new URL(e.base).host : e.demo ? 'Pretend toy' : 'On this Wi-Fi';
+    side += caption('Your toy') + `<div class="grp"><div class="r" data-toy="${esc(e.id)}" id="toy-row"><div class="sp"><div class="t cut" id="toy-name">${esc(cfg.toyName)}</div><div class="s">${esc(where)}</div></div>${rename}${act}</div></div>`;
+    // A toy added by address can be swapped for another; there is only ever one.
+    if (e.id !== 'local' && !e.demo && !isOn && !isTarget) {
+      side += `<div class="two" style="margin-top:14px"><button class="tonal" data-a="open-add-toy" id="change-toy">Change address</button><button class="tonal" style="--c:var(--bad)" data-a="remove-toy" data-id="${esc(e.id)}" id="remove-toy">${icon('trash')}Remove</button></div>`;
+    }
   }
   const facts = S.memory ? FACTS.filter((f) => S.memory[f[0]]) : [];
   if (connected() && facts.length) {
@@ -636,38 +660,25 @@ ${ideas}
 ${inUse}`;
 }
 
-function chart(values, limits) {
-  const W = 368;
-  const H = 84;
-  const lo = Math.min(17, ...values, ...limits) - 0.5;
-  const hi = Math.max(32, ...values, ...limits) + 0.5;
-  const y = (v) => 80 - ((v - lo) / (hi - lo)) * 76;
-  const x = (i) => (values.length < 2 ? 0 : (i / (values.length - 1)) * (W - 8));
-  const d = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
-  const lines = limits.map((t) => `<path d="M0 ${y(t).toFixed(1)}H${W}" stroke="var(--bad)" stroke-width="2" stroke-dasharray="5 5"/>`).join('');
-  const last = values.length - 1;
-  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;display:block;margin-top:12px" role="img" aria-label="Temperature over the last minute"><rect x="0" y="${y(26).toFixed(1)}" width="${W}" height="${(y(18) - y(26)).toFixed(1)}" rx="8" fill="var(--good)" fill-opacity=".1"/>${lines}<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>${last >= 0 ? `<circle cx="${x(last).toFixed(1)}" cy="${y(values[last]).toFixed(1)}" r="6" fill="var(--accent)"/>` : ''}</svg>`;
-}
-
 function viewRules() {
-  if (!connected()) return empty('rules', 'Connect a toy to see its rules');
-  if (!S.kit.caps.rules) return empty('sensor', 'This toy has no sensors yet');
-  const s = S.kit.sensors;
-  const rules = S.kit.rules;
-  const [badge, color] = tempBadge(s);
-  const limits = rules.filter((r) => r.enabled).map((r) => /^temp\s*[<>]\s*(\d+(?:\.\d+)?)$/.exec(r.condition)).filter(Boolean).map((m) => +m[1]);
-  let out = `<div class="panel"><div class="row"><span class="big sp" id="temperature-value">${s.online ? s.temp.toFixed(1) : '--'}°</span>${pill(badge, color)}</div>${chart(s.history, limits)}<div class="motion"><span style="color:var(--${s.motion ? 'accent' : 'muted'});display:flex">${icon('walk', 22)}</span><span class="t" id="motion-value">${s.motion ? 'Someone nearby' : 'No movement'}</span></div></div>`;
-  out += `<div class="tiles">${tile('rules', `${rules.filter((r) => r.enabled).length} of ${rules.length}`, 'Rules on')}${tile('bolt', countToday((e) => e.kind === 'rules' && e.msg.startsWith('Rule ran')), 'Ran today')}${tile('walk', s.motion ? 'Yes' : 'No', 'Movement')}</div>`;
-  const quickList = QUICK_RULES.filter((q) => !rules.some((r) => r.condition === q[0])).slice(0, 3);
-  const quick = quickList.length ? caption('Quick add') + `<div class="chips">${quickList.map((q) => `<button class="chip" data-a="quick-rule" data-c="${q[0]}" data-x="${q[1]}"><span>${icon('add', 18)}&nbsp;${esc(humanCondition(q[0]))} · ${esc(actionLabel(q[1]))}</span></button>`).join('')}</div>` : '';
-  if (!rules.length) return `<div class="cols"><div>${out}</div><div>${caption('Rules')}<button class="tonal" id="open-add-rule" data-a="open-add-rule">${icon('add')}Add a rule</button>${quick}</div></div>`;
-  out = `<div class="cols"><div>${out}</div><div>`;
-  out += caption('Rules', `<button class="ib" id="open-add-rule" data-a="open-add-rule" aria-label="Add a rule" style="color:var(--accent);margin:-12px -8px -12px 0">${icon('add', 26)}</button>`);
-  out += `<div class="grp">${rules.map((r) => {
-    const title = humanCondition(r.condition);
-    return `<div class="r" data-rule="${r.id}"><button class="rulebtn" data-a="open-rule" data-id="${r.id}"><span class="t">${esc(title)}</span><span class="s">${esc(actionLabel(r.action) || r.action)}</span></button><button class="switch" role="switch" aria-checked="${r.enabled}" aria-label="Rule on: ${esc(title)}" data-a="toggle-rule" data-id="${r.id}"><i></i></button></div>`;
-  }).join('')}</div>`;
-  return out + quick + '</div></div>';
+  const locked = !isAdmin();
+  const on = cfg.rules.filter((r) => r.on).length;
+  const sw = (r, label) => `<button class="switch" role="switch" aria-checked="${r.on}" aria-label="${esc(label)}" data-a="toggle-rule" data-id="${esc(r.id)}" ${locked ? 'disabled' : ''}><i></i></button>`;
+  const ready = RULE_PRESETS.map((p) => {
+    const r = cfg.rules.find((x) => x.id === p.id);
+    return `<div class="r rule" data-rule="${p.id}"><span class="fic">${icon(p.icon, 22)}</span><div class="sp"><div class="t">${esc(p.name)}</div><div class="s">${esc(p.text)}</div></div>${sw(r, p.name)}</div>`;
+  }).join('');
+  const own = cfg.rules.filter((r) => !RULE_PRESETS.some((p) => p.id === r.id));
+  const ownRows = own.map((r) => `<div class="r rule" data-rule="${r.id}"><div class="sp t">${esc(r.text)}</div>${locked ? '' : `<button class="ib" data-a="remove-rule" data-id="${r.id}" aria-label="Delete rule: ${esc(r.text)}">${icon('trash', 22)}</button>`}${sw(r, r.text)}</div>`).join('');
+  let note = '';
+  if (locked) note = 'Only an admin can change the rules.';
+  else if (connected() && !S.kit.demo && !S.kit.caps.settings) note = 'This toy follows rules when it is started with start.bat (spirit.py).';
+  const head = `<div class="panel" id="rules-summary"><div class="row" style="gap:12px">${mascot(mood(), 44)}<div class="sp"><div class="t" id="rules-count">${on ? `${on} ${on === 1 ? 'rule' : 'rules'} on` : 'No rules on'}</div><div class="s">${esc(cfg.toyName)} follows these in every chat, spoken or typed</div></div></div></div>`;
+  let out = `<div class="cols"><div>${head}${note ? `<p class="note" id="rules-note" style="text-align:left;padding:0 4px">${esc(note)}</p>` : ''}${caption('Ready-made')}<div class="grp" id="ready-rules">${ready}</div></div><div>`;
+  out += caption('Your own rules') + (own.length ? `<div class="grp" id="own-rules" style="margin-bottom:14px">${ownRows}</div>` : '');
+  if (!locked) out += `<button class="tonal" id="open-add-rule" data-a="open-add-rule" ${own.length >= MAX_CUSTOM_RULES ? 'disabled' : ''}>${icon('add')}Add your own rule</button>`;
+  else if (!own.length) out += `<p class="note" style="text-align:left;padding:0 4px">None yet.</p>`;
+  return out + '</div></div>';
 }
 
 function viewChat() {
@@ -710,13 +721,15 @@ function viewBar() {
 }
 
 function viewActivity() {
-  const present = KINDS.filter((k) => S.log.some((e) => e.kind === k[0]));
+  const all = feed();
+  const present = KINDS.filter((k) => all.some((e) => e.kind === k[0]));
   if (S.filter !== 'all' && !present.some((k) => k[0] === S.filter)) S.filter = 'all';
   const chips = [['all', 'All'], ...present].map((k) => `<button class="chip" id="filter-${k[1]}" data-a="filter" data-kind="${k[0]}" aria-pressed="${S.filter === k[0]}"><span>${k[1]}</span></button>`).join('');
-  const list = S.log.filter((e) => S.filter === 'all' || e.kind === S.filter);
-  const head = `<div class="filters"><div class="scroll">${chips}</div><button class="ib" style="margin-right:8px" id="clear-activity" data-a="open-clear" aria-label="Clear activity" ${S.log.length ? '' : 'disabled'}>${icon('trash', 22)}</button></div>`;
-  if (!list.length) return head + empty('activity', S.log.length ? 'Nothing here' : 'Nothing yet', S.log.length ? '' : '<span class="s">Chats, rule alerts and setting changes show up here</span>');
-  const sum = `<div class="tiles" style="margin:0 0 14px">${tile('chat', chatsToday(), 'Chats today')}${tile('rules', countToday((e) => e.kind === 'rules' && e.msg.startsWith('Rule ran')), 'Rules ran')}${tile('warn', countToday((e) => e.kind === 'alerts'), 'Alerts')}</div>`;
+  const list = all.filter((e) => S.filter === 'all' || e.kind === S.filter);
+  const canClear = all.length && (isAdmin() || !S.kit?.caps.activity);
+  const head = `<div class="filters"><div class="scroll">${chips}</div><button class="ib" style="margin-right:8px" id="clear-activity" data-a="open-clear" aria-label="Clear activity" ${canClear ? '' : 'disabled'}>${icon('trash', 22)}</button></div>`;
+  if (!list.length) return head + empty('activity', all.length ? 'Nothing here' : 'Nothing yet', all.length ? '' : '<span class="s">Spoken and typed chats, rule and setting changes show up here</span>');
+  const sum = `<div class="tiles" style="margin:0 0 14px">${tile('mic', countToday((e) => e.kind === 'voice'), 'Spoken today')}${tile('keyboard', countToday((e) => e.kind === 'chat'), 'Typed today')}${tile('warn', countToday((e) => e.kind === 'alerts'), 'Problems')}</div>`;
   return sum + head + `<div class="grp" id="activity-list">${list.map(evRow).join('')}</div>`;
 }
 
@@ -742,7 +755,6 @@ function viewSettings() {
   if (!locked) {
     out += '</section><section>' + caption('Toy') + `<label class="fld on"><span>Name</span><input id="set-toyName" data-in="cfg:toyName" maxlength="30" autocomplete="off" placeholder="${DEFAULT_SETTINGS.toyName}"></label>`;
     out += '</section><section>' + caption('Talking') + `<div class="grp">${toggle('playAnswers', 'Play answers aloud')}${row('Longest recording', chips(RECORD_SECONDS.map((s) => [s, `${s} s`]), cfg.maxSeconds, 'set-seconds'))}</div>`;
-    out += '</section><section>' + caption('Screens') + `<div class="grp">${toggle('showRules', 'Show Rules')}</div>`;
     out += '</section><section>' + caption('Your personalities');
     if (cfg.presets.length) {
       out += `<div class="grp" id="custom-presets" style="margin-bottom:14px">${cfg.presets.map((p) => `<div class="r"><div class="sp"><div class="t">${esc(p.name)}</div><div class="s clamp">${esc(p.text)}</div></div><button class="ib" data-a="remove-preset" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">${icon('trash', 22)}</button></div>`).join('')}</div>`;
@@ -765,25 +777,20 @@ function viewSheet() {
   if (!sh) return '';
   let body = '';
   if (sh.type === 'add-toy') {
-    body = `<h2 id="sheet-title">Add a toy</h2>
+    body = `<h2 id="sheet-title">${theToy() ? 'Change address' : 'Add your toy'}</h2>
 <label class="fld ${sh.err ? 'err' : ''}"><span>Address</span><input id="toy-address" data-in="address" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="192.168.1.50" ${sh.err ? 'aria-invalid="true" aria-describedby="toy-address-error"' : ''}></label>
 ${sh.err ? `<div class="ferr" id="toy-address-error">${esc(sh.err)}</div>` : ''}
-<button class="tbtn m" style="padding:0;gap:2px" data-a="more" aria-expanded="${sh.more}">${sh.more ? 'Fewer options' : 'More options'}${icon(sh.more ? 'up' : 'down')}</button>
-${sh.more ? `<label class="fld"><span>Name</span><input id="toy-name" data-in="name" maxlength="30" autocomplete="off" placeholder="Bedroom toy"></label>` : ''}
 <button class="btn" id="connect-toy" data-a="submit-toy" ${sh.busy ? 'disabled' : ''}>${sh.busy ? 'Connecting…' : 'Connect'}</button>`;
+  } else if (sh.type === 'rename') {
+    body = `<h2 id="sheet-title">Rename toy</h2>
+<label class="fld ${sh.err ? 'err' : ''}"><span>Name</span><input id="rename-field" data-in="tname" maxlength="30" autocomplete="off" placeholder="${DEFAULT_SETTINGS.toyName}"></label>
+${sh.err ? `<div class="ferr" id="rename-error">${esc(sh.err)}</div>` : ''}
+<button class="btn" id="save-rename" data-a="save-rename">Save</button>`;
   } else if (sh.type === 'add-rule') {
-    const trig = [['warmer', 'Warmer than'], ['colder', 'Colder than'], ['movement', 'Movement']];
-    body = `<h2 id="sheet-title">New rule</h2><div class="lab">When</div>
-<div class="chips">${trig.map((t) => `<button class="chip" id="trigger-${t[0]}" data-a="trigger" data-v="${t[0]}" aria-pressed="${sh.trigger === t[0]}"><span>${t[1]}</span></button>`).join('')}</div>
-${sh.trigger === 'movement' ? '' : `<div class="step"><button class="ib" data-a="degrees" data-d="-1" aria-label="Lower" ${sh.degrees <= 0 ? 'disabled' : ''}>${icon('minus')}</button><output id="rule-degrees" aria-live="polite">${sh.degrees}°</output><button class="ib" data-a="degrees" data-d="1" aria-label="Higher" ${sh.degrees >= 50 ? 'disabled' : ''}>${icon('add')}</button></div>`}
-<div class="lab" style="margin-top:20px">Then</div>
-<div class="chips">${ACTIONS.map((a) => `<button class="chip" data-a="rule-action" data-v="${a[0]}" aria-pressed="${sh.action === a[0]}"><span>${a[1]}</span></button>`).join('')}</div>
-<button class="btn" style="margin-top:22px" id="add-rule" data-a="add-rule">Add rule</button>`;
-  } else if (sh.type === 'rule') {
-    const r = S.kit?.rules?.find((x) => x.id === sh.id);
-    if (!r) return '';
-    body = `<h2 id="sheet-title" style="margin-bottom:4px">${esc(humanCondition(r.condition))}</h2><p class="m">${esc(actionLabel(r.action) || r.action)} · ${r.lastRun ? 'ran at ' + clock(r.lastRun) : 'never ran'}</p>
-<button class="tonal" style="margin-top:20px;--c:var(--bad)" id="delete-rule" data-a="delete-rule" data-id="${r.id}">${icon('trash')}Delete rule</button>`;
+    body = `<h2 id="sheet-title">New rule</h2>
+<label class="fld ${sh.err ? 'err' : ''}"><span>The toy must…</span><textarea id="rule-text" data-in="rtext" maxlength="${MAX_RULE}" rows="3" placeholder="Never talk about scary films."></textarea></label>
+${sh.err ? `<div class="ferr" id="rule-error">${esc(sh.err)}</div>` : ''}
+<button class="btn" id="save-rule" data-a="save-rule">Add rule</button>`;
   } else if (sh.type === 'clear') {
     body = `<h2 id="sheet-title">Clear activity?</h2><button class="tonal" style="--c:var(--bad)" id="confirm-clear" data-a="clear-log">${icon('trash')}Clear</button>`;
   } else if (sh.type === 'forget') {
@@ -833,7 +840,6 @@ function sync(id, value) {
 
 let lastSheet = null;
 function render() {
-  if (S.tab === 'rules' && !cfg.showRules) S.tab = 'home';
   const active = document.activeElement;
   const keep = active && active.id ? { id: active.id, a: active.selectionStart, b: active.selectionEnd } : null;
   $('app').dataset.tab = S.tab;
@@ -858,8 +864,9 @@ function render() {
   }
   if (S.sheet?.type === 'add-toy') {
     sync('toy-address', S.sheet.address);
-    sync('toy-name', S.sheet.name);
   }
+  if (S.sheet?.type === 'rename') sync('rename-field', S.sheet.tname);
+  if (S.sheet?.type === 'add-rule') sync('rule-text', S.sheet.rtext);
   if (S.sheet?.type === 'add-preset') {
     sync('preset-name', S.sheet.pname);
     sync('preset-text', S.sheet.ptext);
@@ -914,6 +921,10 @@ function closeSheet() {
 }
 
 const entryFor = (id) => [...(S.local ? [S.local] : []), ...S.toys, DEMO].find((e) => e.id === id);
+const setToyName = (name) => {
+  saveCfg({ toyName: name });
+  S.edit.toyName = cfg.toyName;
+};
 
 const actions = {
   tab(d) {
@@ -928,7 +939,6 @@ const actions = {
     render();
     $('main').scrollTop = S.tab === 'chat' ? $('main').scrollHeight : 0;
   },
-  demo: () => connect(DEMO),
   connect(d) {
     const entry = entryFor(d.id);
     if (entry) connect(entry);
@@ -938,14 +948,27 @@ const actions = {
     render();
   },
   'remove-toy'(d) {
+    if (connected() && S.kit.id === d.id) disconnect(true);
     S.toys = S.toys.filter((t) => t.id !== d.id);
     store.set('toys', S.toys);
     render();
   },
-  'open-add-toy': (d, el) => openSheet({ type: 'add-toy', address: '', name: '', more: false, err: null, busy: false }, el),
-  more() {
-    S.sheet.more = !S.sheet.more;
-    render();
+  'open-add-toy': (d, el) => openSheet({ type: 'add-toy', address: '', err: null, busy: false }, el),
+  'open-rename': (d, el) => openSheet({ type: 'rename', tname: cfg.toyName, err: null }, el),
+  'save-rename'() {
+    const sh = S.sheet;
+    const name = sh.tname.trim();
+    if (!name) {
+      sh.err = 'Give it a name';
+      render();
+      $('rename-field')?.focus();
+      return;
+    }
+    const before = cfg.toyName;
+    setToyName(name);
+    if (cfg.toyName !== before) log('settings', `Renamed to ${cfg.toyName}`);
+    closeSheet();
+    snack('Name saved.');
   },
   async 'submit-toy'() {
     const sh = S.sheet;
@@ -957,12 +980,12 @@ const actions = {
       $('toy-address')?.focus();
       return;
     }
-    const entry = { id: parsed.base, base: parsed.base, name: sh.name.trim().slice(0, 30) || `Toy at ${parsed.host}` };
+    const entry = { id: parsed.base, base: parsed.base, name: cfg.toyName };
     sh.busy = true;
     const ok = await connect(entry);
     sh.busy = false;
     if (ok) {
-      S.toys = [...S.toys.filter((t) => t.id !== entry.id), entry];
+      S.toys = [entry]; // only ever one toy
       store.set('toys', S.toys);
       if (S.sheet === sh) closeSheet();
     } else render();
@@ -980,42 +1003,34 @@ const actions = {
     log('settings', `Personality: ${personaName(S.applied, presets())}`);
     snack('Personality changed.');
   },
-  'open-add-rule': (d, el) => openSheet({ type: 'add-rule', trigger: 'warmer', degrees: 30, action: 'SPEAK_MESSAGE' }, el),
-  trigger(d) {
+  'open-add-rule': (d, el) => openSheet({ type: 'add-rule', rtext: '', err: null }, el),
+  'save-rule'() {
     const sh = S.sheet;
-    if (sh.trigger !== d.v && d.v !== 'movement') sh.degrees = d.v === 'warmer' ? 30 : 18;
-    sh.trigger = d.v;
-    render();
-  },
-  degrees(d) {
-    S.sheet.degrees = Math.max(0, Math.min(50, S.sheet.degrees + Number(d.d)));
-    render();
-  },
-  'rule-action'(d) {
-    S.sheet.action = d.v;
-    render();
-  },
-  'add-rule'() {
-    const sh = S.sheet;
-    const condition = sh.trigger === 'movement' ? 'motion detected' : `temp ${sh.trigger === 'warmer' ? '>' : '<'} ${sh.degrees}`;
-    try {
-      S.kit.addRule(condition, sh.action);
-      closeSheet();
-      snack('Rule added.');
-    } catch (e) {
-      snack(e.message, true);
+    const text = sanitizeInstruction(sh.rtext).slice(0, MAX_RULE).trim();
+    if (!text) {
+      sh.err = 'Write the rule first';
+      render();
+      $('rule-text')?.focus();
+      return;
     }
+    saveCfg({ rules: [...cfg.rules, { id: 'c' + Date.now().toString(36), text, on: true }] });
+    log('rules', `Rule added: ${text}`);
+    closeSheet();
+    snack('Rule added.');
   },
-  'open-rule': (d, el) => openSheet({ type: 'rule', id: d.id }, el),
   'toggle-rule'(d) {
-    const r = S.kit.rules.find((x) => x.id === d.id);
-    if (r) S.kit.setRule(d.id, !r.enabled);
+    const r = cfg.rules.find((x) => x.id === d.id);
+    if (!r || !isAdmin()) return;
+    saveCfg({ rules: cfg.rules.map((x) => (x.id === d.id ? { ...x, on: !x.on } : x)) });
+    const name = RULE_PRESETS.find((p) => p.id === r.id)?.name || r.text;
+    log('rules', `Rule ${r.on ? 'off' : 'on'}: ${name}`);
     render();
   },
-  'delete-rule'(d) {
-    S.kit.removeRule(d.id);
-    opener = null;
-    closeSheet();
+  'remove-rule'(d) {
+    const r = cfg.rules.find((x) => x.id === d.id);
+    if (!r || !isAdmin()) return;
+    saveCfg({ rules: cfg.rules.filter((x) => x.id !== d.id) });
+    log('rules', `Rule deleted: ${r.text}`);
     snack('Rule deleted.');
   },
   why(d) {
@@ -1036,14 +1051,6 @@ const actions = {
     S.draft = { presetId: null, text: IDEAS[Number(d.i)][1] };
     render();
     $('instruction-field')?.focus();
-  },
-  'quick-rule'(d) {
-    try {
-      S.kit.addRule(d.c, d.x);
-      snack('Rule added.');
-    } catch (e) {
-      snack(e.message, true);
-    }
   },
   async 'gate-submit'() {
     const g = S.gate;
@@ -1139,11 +1146,21 @@ const actions = {
     render();
   },
   'open-clear': (d, el) => openSheet({ type: 'clear' }, el),
-  'clear-log'() {
+  async 'clear-log'() {
+    const kit = S.kit;
     S.log = [];
-    if (!S.kit?.demo) store.set('log', []);
+    if (!kit?.demo) store.set('log', []);
     opener = null;
     closeSheet();
+    if (kit?.caps.activity && isAdmin()) {
+      try {
+        await kit.clearActivity();
+        if (S.kit === kit) S.remote = [];
+        render();
+      } catch (e) {
+        snack(e?.message || 'Could not clear the toy.', true);
+      }
+    }
   },
   'open-forget': (d, el) => openSheet({ type: 'forget' }, el),
   async forget() {
@@ -1302,9 +1319,12 @@ document.addEventListener('keydown', (ev) => {
   } else if (ev.key === 'Enter' && ev.target.id === 'chat-field' && !ev.isComposing) {
     ev.preventDefault();
     sendText();
-  } else if (ev.key === 'Enter' && (ev.target.id === 'toy-address' || ev.target.id === 'toy-name')) {
+  } else if (ev.key === 'Enter' && ev.target.id === 'toy-address') {
     ev.preventDefault();
     actions['submit-toy']();
+  } else if (ev.key === 'Enter' && ev.target.id === 'rename-field') {
+    ev.preventDefault();
+    actions['save-rename']();
   } else if (ev.key === 'Enter' && ['gate-name', 'gate-password', 'gate-code'].includes(ev.target.id)) {
     ev.preventDefault();
     actions['gate-submit']();
@@ -1359,13 +1379,13 @@ async function start() {
     // The toy may sit in this folder or at the top of the site.
     const bases = [...new Set([new URL('./', location.href).href, location.origin + '/'])];
     S.phase = 'connecting';
-    S.target = { id: 'local', name: 'This toy' };
+    S.target = { id: 'local', name: cfg.toyName };
     render();
     let local = null;
     for (const base of bases) {
       try {
         await new HttpKit({ base }).connect();
-        local = { id: 'local', name: 'This toy', base };
+        local = { id: 'local', name: cfg.toyName, base };
         break;
       } catch { /* this page is not on a toy */ }
     }

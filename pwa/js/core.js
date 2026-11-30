@@ -27,27 +27,26 @@ export function validateInstruction(raw) {
   return null;
 }
 
-const TEMP = /^temp(?:erature)?\s*(>=|<=|>|<)\s*(\d+(?:\.\d+)?)$/;
-
-/** "temp > 30" -> "Warmer than 30°". Unknown conditions come back unchanged. */
-export function humanCondition(expression) {
-  const e = String(expression ?? '').trim().toLowerCase();
-  const m = TEMP.exec(e);
-  if (m) return `${m[1].startsWith('>') ? 'Warmer' : 'Colder'} than ${m[2]}°`;
-  if (e.startsWith('motion')) return 'Movement';
-  return String(expression ?? '');
-}
-
-export const ACTIONS = [
-  ['SPEAK_MESSAGE', 'Speak'],
-  ['PLAY_SOUND', 'Sound'],
-  ['SEND_ALERT', 'Alert'],
-  ['LOG_ONLY', 'Log only'],
+/**
+ * Ready-made rules a parent can switch on. The toy gets the text of every rule
+ * that is on, added to its personality. The same texts are in spirit.py.
+ */
+export const RULE_PRESETS = [
+  { id: 'clean', name: 'No bad words', icon: 'chat', text: 'Never use swear words, rude words or insults.' },
+  { id: 'adult', name: 'No grown-up topics', icon: 'off', text: 'Never talk about grown-up (18+) topics such as sex, drugs, alcohol or gambling. If asked, say that is a question for a grown-up.' },
+  { id: 'scary', name: 'No scary or violent talk', icon: 'warn', text: 'Do not describe violence, weapons, injuries or frightening things.' },
+  { id: 'private', name: 'Keep personal details private', icon: 'face', text: "Never ask for the child's address, school, phone number or passwords." },
+  { id: 'danger', name: 'Nothing dangerous', icon: 'heart', text: 'Never suggest anything dangerous, such as fire, medicine, sharp objects or going somewhere alone. Tell the child to ask a grown-up.' },
+  { id: 'kind', name: 'Always kind', icon: 'star', text: 'Always be kind and polite. Never tease, shame or argue with the child.' },
 ];
+export const DEFAULT_RULES_ON = ['clean', 'adult'];
+export const MAX_RULE = 200;
+export const MAX_CUSTOM_RULES = 8;
 
-export function actionLabel(action) {
-  const hit = ACTIONS.find((a) => a[0] === action);
-  return hit ? hit[1] : null;
+/** The text added to the toy's personality: every rule that is on, in order. */
+export function rulesText(settings) {
+  const on = (settings?.rules || []).filter((r) => r.on).map((r) => r.text.trim().replace(/[.!]?$/, '.'));
+  return on.length ? `Always follow these rules: ${on.join(' ')}` : '';
 }
 
 /**
@@ -116,8 +115,8 @@ export const DEFAULT_SETTINGS = {
   accent: 'ember',
   playAnswers: true,
   maxSeconds: 30,
-  showRules: true,
   presets: [],
+  rules: RULE_PRESETS.map((r) => ({ id: r.id, text: r.text, on: DEFAULT_RULES_ON.includes(r.id) })),
   brain: { companion: '', story: '', turns: 0 },
 };
 
@@ -132,13 +131,23 @@ export function cleanSettings(raw) {
     .filter((p) => /^c[a-z0-9]+$/.test(p.id) && p.name && p.text)
     .slice(0, MAX_CUSTOM_PRESETS);
   const b = r.brain && typeof r.brain === 'object' ? r.brain : {};
+  // Ready-made rules always come first, with today's wording; own rules follow.
+  const given = (Array.isArray(r.rules) ? r.rules : []).filter((x) => x && typeof x === 'object');
+  const rules = RULE_PRESETS.map((p) => {
+    const was = given.find((x) => x.id === p.id);
+    return { id: p.id, text: p.text, on: typeof was?.on === 'boolean' ? was.on : DEFAULT_RULES_ON.includes(p.id) };
+  });
+  rules.push(...given
+    .map((x) => ({ id: text(x.id, 40), text: sanitizeInstruction(x.text).slice(0, MAX_RULE).trim(), on: x.on !== false }))
+    .filter((x) => /^c[a-z0-9]+$/.test(x.id) && !RULE_PRESETS.some((p) => p.id === x.id) && x.text)
+    .slice(0, MAX_CUSTOM_RULES));
   return {
     toyName: text(r.toyName, 30).trim() || d.toyName,
     accent: ACCENTS[r.accent] ? r.accent : d.accent,
     playAnswers: typeof r.playAnswers === 'boolean' ? r.playAnswers : d.playAnswers,
     maxSeconds: RECORD_SECONDS.includes(r.maxSeconds) ? r.maxSeconds : d.maxSeconds,
-    showRules: typeof r.showRules === 'boolean' ? r.showRules : d.showRules,
     presets,
+    rules,
     brain: {
       companion: text(b.companion, MAX_BRAIN_TEXT),
       story: text(b.story, MAX_BRAIN_TEXT),
@@ -237,13 +246,4 @@ export function esc(value) {
 export function clock(ms) {
   const d = new Date(ms);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-export function tempBadge(sensors) {
-  if (!sensors || sensors.online === false || sensors.temp == null) return ['Sensor offline', 'bad'];
-  const t = sensors.temp;
-  if (t >= 30) return ['Hot', 'bad'];
-  if (t >= 26) return ['Warm', 'warn'];
-  if (t < 18) return ['Cold', 'info'];
-  return ['Comfy', 'good'];
 }

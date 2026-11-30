@@ -24,12 +24,12 @@ shot() { # base shot theme [file-name]
 DEMO=http://localhost:8931; TOY=http://localhost:8932/static; ADDON=http://localhost:8933/spirit
 for s in home-first-run add-a-toy add-a-toy-error-and-options home-connecting home-connected home-could-not-connect home-forget-confirm \
          personality personality-preset-picked personality-own-words personality-near-limit personality-changed \
-         rules rules-hot rules-none-yet rule-new rule-new-movement rule-details rule-added \
+         home-rename rules rule-new rule-added \
          chat-empty chat-listening chat-thinking chat-reply chat-why-open chat-typing chat-not-connected rules-not-connected \
          activity activity-filtered activity-clear-confirm activity-empty \
          settings settings-lower settings-new-personality settings-ocean settings-ocean-home; do shot $DEMO $s light; done
 for s in toy-home toy-chat-hold-to-talk toy-chat-listening toy-chat-answer-speaking toy-chat-did-not-catch toy-mic-blocked toy-mic-blocked-why \
-         toy-rules-no-sensors toy-reconnecting toy-activity; do shot $TOY $s light; done
+         toy-rules toy-reconnecting toy-activity; do shot $TOY $s light; done
 shot $ADDON toy-chat-answer-speaking light started-with-spirit-py-chat
 shot $ADDON toy-home-remembers light
 for s in home-connected personality rules chat-why-open activity rule-new settings settings-ocean-home; do shot $DEMO $s dark; done

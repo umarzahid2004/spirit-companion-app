@@ -72,7 +72,7 @@ def needs_login(path):
 def admin_only(method, path):
     if path == "/api/users" or path.startswith("/api/users/"):
         return True
-    return (method, path) in {("PUT", "/api/settings"), ("DELETE", "/api/memory")}
+    return (method, path) in {("PUT", "/api/settings"), ("DELETE", "/api/memory"), ("DELETE", "/api/activity")}
 
 
 class Problem(Exception):
